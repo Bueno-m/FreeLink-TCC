@@ -450,6 +450,14 @@ function obterUsuarios() {
           list[idx].avaliacoes = Array.isArray(list[idx].avaliacoes) && list[idx].avaliacoes.length > 0 ? list[idx].avaliacoes : seedUser.avaliacoes;
           mod = true;
         }
+        if (
+          Array.isArray(seedUser.avaliacoes) &&
+          seedUser.avaliacoes.length > 0 &&
+          (!Array.isArray(list[idx].avaliacoes) || list[idx].avaliacoes.length === 0)
+        ) {
+          list[idx].avaliacoes = seedUser.avaliacoes;
+          mod = true;
+        }
       }
     });
     if (mod) {

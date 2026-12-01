@@ -5,6 +5,7 @@ const fs = require('fs');
 const db = require('./db');
 const { contemTermoExplicito, contemConteudoProibidoChat } = require('./js/chat-moderacao');
 const paymentGateway = require('./services/paymentGateway');
+const { extractHistoricalProjectReviews } = require('./services/historicalReviews');
 
 const app = express();
 app.use(cors()); // Permite que seu frontend converse com este backend
@@ -479,13 +480,16 @@ app.post('/api/auth/login', async (req, res) => {
 async function buscarAvaliacoesPorUsuario(usuario) {
     if (!usuario) return [];
     const email = String(usuario.email || '').trim().toLowerCase();
-    const { rows } = await db.query(
-        `SELECT * FROM AVALIACAO_PLATAFORMA
-         WHERE avaliado_id = $1 OR (LOWER(avaliado_email) = $2 AND $2 <> '')
-         ORDER BY criado_em DESC`,
-        [usuario.id_usuario, email]
-    );
-    return rows.map(r => ({
+    const [avaliacoesResult, projetosResult] = await Promise.all([
+        db.query(
+            `SELECT * FROM AVALIACAO_PLATAFORMA
+             WHERE avaliado_id = $1 OR (LOWER(avaliado_email) = $2 AND $2 <> '')
+             ORDER BY criado_em DESC`,
+            [usuario.id_usuario, email]
+        ),
+        db.query('SELECT id, dados_json FROM PLATAFORMA_PROJETO ORDER BY criado_em DESC, id DESC')
+    ]);
+    const avaliacoesBanco = avaliacoesResult.rows.map(r => ({
         id: r.id_avaliacao,
         autor: r.avaliador_nome,
         projeto: r.projeto_titulo || 'Projeto Concluído',
@@ -497,6 +501,8 @@ async function buscarAvaliacoesPorUsuario(usuario) {
         data: r.criado_em ? new Date(r.criado_em).toLocaleDateString('pt-BR') : '',
         criadoEm: r.criado_em
     }));
+    const avaliacoesLegadas = extractHistoricalProjectReviews(projetosResult.rows, usuario);
+    return mesclarAvaliacoes(avaliacoesBanco, avaliacoesLegadas);
 }
 
 function mesclarAvaliacoes(avaliacoesBanco, avaliacoesPerfil) {
@@ -1157,9 +1163,10 @@ async function calcularStatsEmpresa(u) {
 app.get('/api/usuarios', async (req, res) => {
     try {
         await inicializacaoTabelasExtra;
-        const [usersRes, avalRes] = await Promise.all([
+        const [usersRes, avalRes, projetosRes] = await Promise.all([
             db.query('SELECT id_usuario, nome, email, tipo_usuario, foto_perfil, biografia, link_portfolio, perfil_json FROM USUARIO ORDER BY id_usuario DESC'),
-            db.query('SELECT * FROM AVALIACAO_PLATAFORMA ORDER BY criado_em DESC')
+            db.query('SELECT * FROM AVALIACAO_PLATAFORMA ORDER BY criado_em DESC'),
+            db.query('SELECT id, dados_json FROM PLATAFORMA_PROJETO ORDER BY criado_em DESC, id DESC')
         ]);
         const avaliacoesPorId = new Map();
         const avaliacoesPorEmail = new Map();
@@ -1189,7 +1196,8 @@ app.get('/api/usuarios', async (req, res) => {
             usuarios: usersRes.rows.map(u => {
                 const extra = [
                     ...(avaliacoesPorId.get(u.id_usuario) || []),
-                    ...(avaliacoesPorEmail.get(String(u.email || '').toLowerCase()) || [])
+                    ...(avaliacoesPorEmail.get(String(u.email || '').trim().toLowerCase()) || []),
+                    ...extractHistoricalProjectReviews(projetosRes.rows, u)
                 ];
                 return formatarUsuarioPublico(u, extra);
             })
@@ -3608,7 +3616,27 @@ async function semearUsuariosDemo() {
                 bio: 'Desenvolvedor Front-End especializado na criação de interfaces web modernas, responsivas e de alta conversão.',
                 habilidades: 'HTML5, CSS3, JavaScript Vanilla, UI/UX Design, Figma, Mobile First, Performance Web, Git',
                 experienciaTexto: 'Engenheiro Front-End Pleno\nTechLabs Soluções\n2022 - Atual\nDesenvolvimento de interfaces SaaS e landing pages com foco em Core Web Vitals.',
-                portfolioTexto: 'Plataforma SaaS de Gestão Financeira\nDashboard moderna desenvolvida com foco em alta usabilidade e performance.\nHTML5, CSS3, JavaScript, Charts'
+                portfolioTexto: 'Plataforma SaaS de Gestão Financeira\nDashboard moderna desenvolvida com foco em alta usabilidade e performance.\nHTML5, CSS3, JavaScript, Charts',
+                avaliacoes: [
+                    {
+                        id: 'aval_seed_1',
+                        autor: 'TechStart Soluções',
+                        projeto: 'Desenvolvimento de Landing Page',
+                        estrelas: 5,
+                        comentario: 'Excelente profissional! Entregou antes do prazo com fidelidade visual perfeita e código extremamente limpo.',
+                        tags: ['Pontualidade', 'Qualidade Técnica', 'Comunicação Clara'],
+                        data: 'Há 2 semanas'
+                    },
+                    {
+                        id: 'aval_seed_2',
+                        autor: 'Studio Criativo Digital',
+                        projeto: 'Interface Web Responsiva',
+                        estrelas: 5,
+                        comentario: 'Muito prestativo, comunicação ágil e trabalho impecável. Recomendo com certeza!',
+                        tags: ['Proatividade', 'Qualidade Técnica', 'Recomendo'],
+                        data: 'Há 1 mês'
+                    }
+                ]
             }
         },
         {
@@ -3626,7 +3654,18 @@ async function semearUsuariosDemo() {
                 bio: 'Estudante e entusiasta de tecnologia focado em desenvolvimento web moderno, modular e acessível.',
                 habilidades: 'HTML5, CSS3, JavaScript, Node.js, Banco de Dados, Git, APIs REST',
                 experienciaTexto: 'Desenvolvedor de Software Freelancer\nAutônomo\n2023 - Atual\nDesenvolvimento de projetos acadêmicos e soluções web sob medida.',
-                portfolioTexto: 'Portal de Vagas e Marketplace Freelance\nSistema web completo desenvolvido com Vanilla JS e PostgreSQL.\nHTML5, CSS3, JavaScript, Node.js'
+                portfolioTexto: 'Portal de Vagas e Marketplace Freelance\nSistema web completo desenvolvido com Vanilla JS e PostgreSQL.\nHTML5, CSS3, JavaScript, Node.js',
+                avaliacoes: [
+                    {
+                        id: 'aval_seed_3',
+                        autor: 'E-commerce Bem Estar',
+                        projeto: 'Otimização de Página Web',
+                        estrelas: 5,
+                        comentario: 'Excelente dedicação e pontualidade na entrega dos entregáveis.',
+                        tags: ['Pontualidade', 'Comprometimento'],
+                        data: 'Há 3 semanas'
+                    }
+                ]
             }
         },
         {
@@ -3675,15 +3714,46 @@ async function semearUsuariosDemo() {
                 localizacao: 'São Paulo - SP',
                 sobreEmpresa: 'Startup em rápido crescimento focada em soluções SaaS e inteligência digital para pequenas e médias empresas.',
                 bio: 'Startup em rápido crescimento focada em soluções SaaS e inteligência digital para pequenas e médias empresas.',
-                servicosContratados: 'Desenvolvimento Front-End, UI/UX Design, Copywriting, Integração de APIs'
+                servicosContratados: 'Desenvolvimento Front-End, UI/UX Design, Copywriting, Integração de APIs',
+                avaliacoes: [
+                    {
+                        id: 'aval_seed_4',
+                        autor: 'Lucas Desenvolvedor',
+                        projeto: 'Landing Page Responsiva',
+                        estrelas: 5,
+                        comentario: 'Cliente nota 10! Briefing detalhado, comunicação clara e suporte excelente durante o desenvolvimento.',
+                        tags: ['Briefing Claro', 'Pagamento Pontual', 'Boa Comunicação'],
+                        data: 'Há 1 semana'
+                    }
+                ]
             }
         }
     ];
 
     for (const d of demos) {
         try {
-            const { rows } = await db.query('SELECT id_usuario FROM USUARIO WHERE LOWER(email) = $1', [d.email]);
-            if (rows && rows.length > 0) continue;
+            const { rows } = await db.query('SELECT id_usuario, perfil_json FROM USUARIO WHERE LOWER(email) = $1', [d.email]);
+            if (rows && rows.length > 0) {
+                const perfilAtual = lerPerfil(rows[0].perfil_json);
+                const avaliacoesSeed = Array.isArray(d.perfil.avaliacoes) ? d.perfil.avaliacoes : [];
+                const avaliacoesAtuais = Array.isArray(perfilAtual.avaliacoes) ? perfilAtual.avaliacoes : [];
+                if (avaliacoesSeed.length && !avaliacoesAtuais.length) {
+                    const { rows: avaliacoesBanco } = await db.query(
+                        `SELECT id_avaliacao FROM AVALIACAO_PLATAFORMA
+                         WHERE avaliado_id = $1 OR LOWER(avaliado_email) = $2
+                         LIMIT 1`,
+                        [rows[0].id_usuario, d.email]
+                    );
+                    if (!avaliacoesBanco.length) {
+                        perfilAtual.avaliacoes = avaliacoesSeed;
+                        await db.query(
+                            'UPDATE USUARIO SET perfil_json = $1 WHERE id_usuario = $2',
+                            [JSON.stringify(perfilAtual), rows[0].id_usuario]
+                        );
+                    }
+                }
+                continue;
+            }
             const senhaHash = hashSenha(d.senha);
             await db.query(
                 'INSERT INTO USUARIO (nome, email, senha, tipo_usuario, biografia, perfil_json) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (email) DO NOTHING',
