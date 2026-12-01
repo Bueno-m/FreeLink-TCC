@@ -3461,6 +3461,12 @@ body,
   gap: 12px;
 }
 
+.chat-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .chat-header-avatar {
   width: 40px;
   height: 40px;
@@ -4337,7 +4343,14 @@ body,
   gap: 8px;
 }
 
+.chats-drawer-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
 .chats-drawer-item {
+  flex: 1;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -4347,8 +4360,25 @@ body,
   background: var(--bg-input);
   cursor: pointer;
   text-align: left;
-  width: 100%;
+  min-width: 0;
+  width: auto;
   transition: all 0.2s ease;
+}
+
+.chats-drawer-delete {
+  flex: 0 0 38px;
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  background: var(--bg-input);
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.chats-drawer-delete:hover {
+  color: #ef4444;
+  border-color: #ef4444;
+  background: rgba(239, 68, 68, 0.08);
 }
 
 .chats-drawer-item:hover {

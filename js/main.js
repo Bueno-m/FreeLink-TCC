@@ -3855,14 +3855,19 @@ function renderizarListaConversasDrawer(salas, erroSessaoMsg) {
     const naoLida = ultimoId > Number(vistos[s.id_sala] || 0) && remetenteEmail && remetenteEmail !== meuEmail;
 
     return `
-      <button type="button" class="chats-drawer-item ${naoLida ? 'is-unread' : ''}" data-sala="${escapeHtml(s.id_sala)}" data-titulo="${escapeHtml(s.titulo || 'Conversa')}" data-nome="${escapeHtml(nomeOutro)}" data-email="${escapeHtml(emailOutro)}" data-proj="${escapeHtml(s.projeto_id || '')}" data-prop="${escapeHtml(s.proposta_id || '')}" data-ultimo-id="${ultimoId}">
-        <div class="chats-drawer-avatar">${escapeHtml(inicial)}</div>
-        <div class="chats-drawer-meta">
-          <div class="chats-drawer-name">${escapeHtml(nomeOutro)} <span style="font-weight: 500; font-size: 11px; color: var(--primary-color);">· ${escapeHtml(s.titulo || 'Chat')}</span></div>
-          <div class="chats-drawer-sub">${preview}</div>
-        </div>
-        ${naoLida ? '<span class="chats-drawer-unread-dot" title="Nova mensagem"></span>' : ''}
-      </button>
+      <div class="chats-drawer-row">
+        <button type="button" class="chats-drawer-item ${naoLida ? 'is-unread' : ''}" data-sala="${escapeHtml(s.id_sala)}" data-titulo="${escapeHtml(s.titulo || 'Conversa')}" data-nome="${escapeHtml(nomeOutro)}" data-email="${escapeHtml(emailOutro)}" data-proj="${escapeHtml(s.projeto_id || '')}" data-prop="${escapeHtml(s.proposta_id || '')}" data-ultimo-id="${ultimoId}">
+          <div class="chats-drawer-avatar">${escapeHtml(inicial)}</div>
+          <div class="chats-drawer-meta">
+            <div class="chats-drawer-name">${escapeHtml(nomeOutro)} <span style="font-weight: 500; font-size: 11px; color: var(--primary-color);">· ${escapeHtml(s.titulo || 'Chat')}</span></div>
+            <div class="chats-drawer-sub">${preview}</div>
+          </div>
+          ${naoLida ? '<span class="chats-drawer-unread-dot" title="Nova mensagem"></span>' : ''}
+        </button>
+        <button type="button" class="chats-drawer-delete" data-chat-delete="${escapeHtml(s.id_sala)}" title="Apagar conversa para mim" aria-label="Apagar conversa para mim">
+          <i class="fa-regular fa-trash-can" aria-hidden="true"></i>
+        </button>
+      </div>
     `;
   }).join('');
 
@@ -3881,7 +3886,57 @@ function renderizarListaConversasDrawer(salas, erroSessaoMsg) {
       });
     });
   });
+
+  listEl.querySelectorAll('[data-chat-delete]').forEach(button => {
+    button.addEventListener('click', () => apagarConversaChat(button.getAttribute('data-chat-delete')));
+  });
 }
+
+async function apagarConversaChat(chatId) {
+  if (!chatId || !confirm('Apagar esta conversa da sua lista? As mensagens continuarão visíveis para a outra pessoa.')) return;
+
+  const token = localStorage.getItem('freelink_token');
+  if (token) {
+    try {
+      const response = await fetch(`/api/chats/${encodeURIComponent(chatId)}`, {
+        method: 'DELETE',
+        headers: { 'Authorization': 'Bearer ' + token }
+      });
+      if (!response.ok) {
+        const erro = await response.json().catch(() => ({}));
+        showToast(erro.erro || 'Não foi possível apagar a conversa.', 'error');
+        return;
+      }
+    } catch (error) {
+      console.error('Erro ao apagar conversa:', error);
+      showToast('Falha de conexão ao apagar a conversa.', 'error');
+      return;
+    }
+  }
+
+  const chats = obterChats();
+  delete chats[chatId];
+  salvarChats(chats);
+  try {
+    const vistos = obterVistosChat();
+    delete vistos[chatId];
+    localStorage.setItem('freelink_chat_vistos', JSON.stringify(vistos));
+  } catch (error) {
+    console.error('Não foi possível limpar o aviso local da conversa:', error);
+  }
+
+  if (window.chatAtivo && window.chatAtivo.chatId === chatId) {
+    window.cancelarAcaoMensagemChat();
+    window.fecharChatProjeto();
+    window.chatAtivo = null;
+  }
+  await verificarConversasServidor();
+  showToast('Conversa apagada para você.', 'success');
+}
+
+window.apagarConversaAtivaChat = function() {
+  if (window.chatAtivo) apagarConversaChat(window.chatAtivo.chatId);
+};
 
 window.abrirListaConversas = async function() {
   const usuarioLogado = getCurrentUser();
@@ -4039,7 +4094,9 @@ function renderizarMensagensChat(chat) {
     }
     if (podeAlterar && !mensagem.apagada) {
       acoes.push(`<button type="button" class="chat-message-action" data-chat-message-action="edit" data-message-id="${id}" title="Editar mensagem" aria-label="Editar mensagem"><i class="fa-solid fa-pen"></i><span>Editar</span></button>`);
-      acoes.push(`<button type="button" class="chat-message-action chat-message-action-danger" data-chat-message-action="delete" data-message-id="${id}" title="Apagar mensagem" aria-label="Apagar mensagem"><i class="fa-regular fa-trash-can"></i><span>Apagar</span></button>`);
+      acoes.push(`<button type="button" class="chat-message-action chat-message-action-danger" data-chat-message-action="delete" data-message-id="${id}" title="Apagar mensagem para todos" aria-label="Apagar mensagem para todos"><i class="fa-regular fa-trash-can"></i><span>Apagar para todos</span></button>`);
+    } else if (!podeAlterar) {
+      acoes.push(`<button type="button" class="chat-message-action chat-message-action-danger" data-chat-message-action="hide" data-message-id="${id}" title="Apagar mensagem apenas para você" aria-label="Apagar mensagem apenas para você"><i class="fa-regular fa-trash-can"></i><span>Apagar para mim</span></button>`);
     }
     return `
       <details class="chat-message-menu">
@@ -4224,6 +4281,47 @@ async function executarAcaoMensagemChat(acao, mensagem) {
       console.error('Não foi possível copiar a mensagem:', error);
       showToast('Não foi possível copiar a mensagem neste navegador.', 'error');
     }
+    return;
+  }
+
+  if (acao === 'hide') {
+    if (mensagemPertenceAoUsuario(mensagem, getCurrentUser())) {
+      showToast('Essa ação só está disponível para mensagens de outras pessoas.', 'error');
+      return;
+    }
+    if (!confirm('Apagar esta mensagem apenas para você? A outra pessoa continuará vendo-a.')) return;
+
+    const token = localStorage.getItem('freelink_token');
+    const idMensagem = Number(mensagem.id);
+    if (token && Number.isSafeInteger(idMensagem) && idMensagem > 0) {
+      try {
+        const response = await fetch(`/api/chats/${encodeURIComponent(chatAtivo.chatId)}/mensagens/${idMensagem}/para-mim`, {
+          method: 'DELETE',
+          headers: { 'Authorization': 'Bearer ' + token }
+        });
+        if (!response.ok) {
+          const erro = await response.json().catch(() => ({}));
+          showToast(erro.erro || 'Não foi possível apagar a mensagem para você.', 'error');
+          return;
+        }
+      } catch (error) {
+        console.error('Erro ao apagar mensagem apenas para você:', error);
+        showToast('Falha de conexão ao apagar a mensagem.', 'error');
+        return;
+      }
+    }
+
+    const chats = obterChats();
+    const chat = chats[chatAtivo.chatId];
+    if (chat) {
+      chat.mensagens = (chat.mensagens || []).filter(item => String(item.id) !== String(mensagem.id));
+      salvarChats(chats);
+      renderizarMensagensChat(chat);
+    }
+    if (token && Number.isSafeInteger(idMensagem) && idMensagem > 0) {
+      await buscarMensagensChatServidor(chatAtivo.chatId);
+    }
+    showToast('Mensagem apagada para você.', 'success');
     return;
   }
 
@@ -4787,7 +4885,12 @@ function garantirElementoChat() {
             <span class="chat-header-status"><span class="chat-online-dot"></span> Online no Freela</span>
           </div>
         </div>
-        <button type="button" class="chat-header-close" onclick="fecharChatProjeto()" title="Fechar Chat">&times;</button>
+        <div class="chat-header-actions">
+          <button type="button" class="chat-header-close" onclick="apagarConversaAtivaChat()" title="Apagar conversa para mim" aria-label="Apagar conversa para mim">
+            <i class="fa-regular fa-trash-can" aria-hidden="true"></i>
+          </button>
+          <button type="button" class="chat-header-close" onclick="fecharChatProjeto()" title="Fechar Chat" aria-label="Fechar Chat">&times;</button>
+        </div>
       </div>
 
       <div class="chat-project-badge-bar">

@@ -3402,6 +3402,18 @@ async function garantirTabelasExtra() {
         `ALTER TABLE CHAT_MENSAGEM ADD COLUMN IF NOT EXISTS resposta_para_id INTEGER REFERENCES CHAT_MENSAGEM(id_mensagem) ON DELETE SET NULL`,
         `ALTER TABLE CHAT_MENSAGEM ADD COLUMN IF NOT EXISTS editado_em TIMESTAMPTZ`,
         `ALTER TABLE CHAT_MENSAGEM ADD COLUMN IF NOT EXISTS apagado_em TIMESTAMPTZ`,
+        `CREATE TABLE IF NOT EXISTS CHAT_PREFERENCIA_USUARIO (
+            id_usuario INT NOT NULL REFERENCES USUARIO(id_usuario) ON DELETE CASCADE,
+            id_sala VARCHAR(120) NOT NULL REFERENCES CHAT_SALA(id_sala) ON DELETE CASCADE,
+            conversa_apagada_em TIMESTAMPTZ,
+            PRIMARY KEY (id_usuario, id_sala)
+        )`,
+        `CREATE TABLE IF NOT EXISTS CHAT_MENSAGEM_OCULTA (
+            id_usuario INT NOT NULL REFERENCES USUARIO(id_usuario) ON DELETE CASCADE,
+            id_mensagem INTEGER NOT NULL REFERENCES CHAT_MENSAGEM(id_mensagem) ON DELETE CASCADE,
+            ocultada_em TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id_usuario, id_mensagem)
+        )`,
         `DO $$
         DECLARE tipo_criado_em TEXT;
         BEGIN
@@ -3707,6 +3719,19 @@ function formatarMsgChat(m) {
     };
 }
 
+async function usuarioParticipaNaSala(idSala, idUsuario) {
+    const { rows } = await db.query(
+        `SELECT 1
+         FROM CHAT_SALA s
+         JOIN USUARIO u ON u.id_usuario = $2
+         WHERE s.id_sala = $1
+           AND (LOWER(s.participante1_email) = LOWER(u.email)
+             OR LOWER(s.participante2_email) = LOWER(u.email))`,
+        [idSala, idUsuario]
+    );
+    return rows.length > 0;
+}
+
 // Lista conversas do usuário autenticado
 app.get('/api/chats', autenticar, async (req, res) => {
     try {
@@ -3717,21 +3742,63 @@ app.get('/api/chats', autenticar, async (req, res) => {
         const sql = `
             SELECT * FROM (
                 SELECT s.*,
-                       (SELECT m.id_mensagem FROM CHAT_MENSAGEM m WHERE m.id_sala = s.id_sala ORDER BY m.id_mensagem DESC LIMIT 1) AS ultimo_id_mensagem,
-                       (SELECT m.conteudo FROM CHAT_MENSAGEM m WHERE m.id_sala = s.id_sala ORDER BY m.id_mensagem DESC LIMIT 1) AS ultima_mensagem,
-                       (SELECT m.remetente_nome FROM CHAT_MENSAGEM m WHERE m.id_sala = s.id_sala ORDER BY m.id_mensagem DESC LIMIT 1) AS ultimo_remetente,
-                       (SELECT m.remetente_email FROM CHAT_MENSAGEM m WHERE m.id_sala = s.id_sala ORDER BY m.id_mensagem DESC LIMIT 1) AS ultimo_remetente_email,
-                       (SELECT m.criado_em FROM CHAT_MENSAGEM m WHERE m.id_sala = s.id_sala ORDER BY m.id_mensagem DESC LIMIT 1) AS ultima_data
+                       (SELECT m.id_mensagem FROM CHAT_MENSAGEM m
+                        WHERE m.id_sala = s.id_sala
+                          AND NOT EXISTS (SELECT 1 FROM CHAT_MENSAGEM_OCULTA o WHERE o.id_mensagem = m.id_mensagem AND o.id_usuario = $2)
+                        ORDER BY m.id_mensagem DESC LIMIT 1) AS ultimo_id_mensagem,
+                       (SELECT m.conteudo FROM CHAT_MENSAGEM m
+                        WHERE m.id_sala = s.id_sala
+                          AND NOT EXISTS (SELECT 1 FROM CHAT_MENSAGEM_OCULTA o WHERE o.id_mensagem = m.id_mensagem AND o.id_usuario = $2)
+                        ORDER BY m.id_mensagem DESC LIMIT 1) AS ultima_mensagem,
+                       (SELECT m.remetente_nome FROM CHAT_MENSAGEM m
+                        WHERE m.id_sala = s.id_sala
+                          AND NOT EXISTS (SELECT 1 FROM CHAT_MENSAGEM_OCULTA o WHERE o.id_mensagem = m.id_mensagem AND o.id_usuario = $2)
+                        ORDER BY m.id_mensagem DESC LIMIT 1) AS ultimo_remetente,
+                       (SELECT m.remetente_email FROM CHAT_MENSAGEM m
+                        WHERE m.id_sala = s.id_sala
+                          AND NOT EXISTS (SELECT 1 FROM CHAT_MENSAGEM_OCULTA o WHERE o.id_mensagem = m.id_mensagem AND o.id_usuario = $2)
+                        ORDER BY m.id_mensagem DESC LIMIT 1) AS ultimo_remetente_email,
+                       (SELECT m.criado_em FROM CHAT_MENSAGEM m
+                        WHERE m.id_sala = s.id_sala
+                          AND NOT EXISTS (SELECT 1 FROM CHAT_MENSAGEM_OCULTA o WHERE o.id_mensagem = m.id_mensagem AND o.id_usuario = $2)
+                        ORDER BY m.id_mensagem DESC LIMIT 1) AS ultima_data
                 FROM CHAT_SALA s
-                WHERE LOWER(s.participante1_email) = $1 OR LOWER(s.participante2_email) = $1
+                WHERE (LOWER(s.participante1_email) = $1 OR LOWER(s.participante2_email) = $1)
+                  AND NOT EXISTS (
+                      SELECT 1 FROM CHAT_PREFERENCIA_USUARIO p
+                      WHERE p.id_usuario = $2 AND p.id_sala = s.id_sala AND p.conversa_apagada_em IS NOT NULL
+                  )
             ) AS conversas
             ORDER BY COALESCE(conversas.ultima_data, conversas.atualizado_em) DESC
         `;
-        const { rows: salas } = await db.query(sql, [email]);
+        const { rows: salas } = await db.query(sql, [email, req.idUsuario]);
         res.json({ chats: salas });
     } catch (erro) {
         console.error('Erro ao buscar conversas:', erro.message);
         return res.status(500).json({ erro: 'Erro ao buscar conversas' });
+    }
+});
+
+app.delete('/api/chats/:chatId', autenticar, async (req, res) => {
+    const chatId = String(req.params.chatId || '').slice(0, 120);
+    if (!chatId) return res.status(400).json({ erro: 'Identificador da conversa inválido.' });
+
+    try {
+        await inicializacaoTabelasExtra;
+        if (!(await usuarioParticipaNaSala(chatId, req.idUsuario))) {
+            return res.status(404).json({ erro: 'Conversa não encontrada.' });
+        }
+        await db.query(
+            `INSERT INTO CHAT_PREFERENCIA_USUARIO (id_usuario, id_sala, conversa_apagada_em)
+             VALUES ($1, $2, CURRENT_TIMESTAMP)
+             ON CONFLICT (id_usuario, id_sala)
+             DO UPDATE SET conversa_apagada_em = CURRENT_TIMESTAMP`,
+            [req.idUsuario, chatId]
+        );
+        return res.json({ ok: true });
+    } catch (erro) {
+        console.error('Erro ao apagar conversa do chat:', erro.message);
+        return res.status(500).json({ erro: 'Não foi possível apagar a conversa.' });
     }
 });
 
@@ -3798,30 +3865,50 @@ app.post('/api/chats/abrir', autenticar, async (req, res) => {
             );
         }
 
+        if (!(await usuarioParticipaNaSala(salaId, req.idUsuario))) {
+            return res.status(403).json({ erro: 'Você não participa desta conversa.' });
+        }
+        await db.query(
+            `INSERT INTO CHAT_PREFERENCIA_USUARIO (id_usuario, id_sala, conversa_apagada_em)
+             VALUES ($1, $2, NULL)
+             ON CONFLICT (id_usuario, id_sala)
+             DO UPDATE SET conversa_apagada_em = NULL`,
+            [req.idUsuario, salaId]
+        );
+
         const { rows: msgs } = await db.query(
             `SELECT m.*, r.remetente_nome AS resposta_para_remetente_nome,
                     r.conteudo AS resposta_para_conteudo, r.apagado_em AS resposta_para_apagada_em
              FROM CHAT_MENSAGEM m
-             LEFT JOIN CHAT_MENSAGEM r ON r.id_mensagem = m.resposta_para_id
+             LEFT JOIN CHAT_MENSAGEM r
+               ON r.id_mensagem = m.resposta_para_id
+              AND NOT EXISTS (SELECT 1 FROM CHAT_MENSAGEM_OCULTA o WHERE o.id_mensagem = r.id_mensagem AND o.id_usuario = $2)
              WHERE m.id_sala = $1
+               AND NOT EXISTS (SELECT 1 FROM CHAT_MENSAGEM_OCULTA o WHERE o.id_mensagem = m.id_mensagem AND o.id_usuario = $2)
              ORDER BY m.id_mensagem ASC`,
-            [salaId]
+            [salaId, req.idUsuario]
         );
         const textoInicial = mensagemBot || mensagemSistema;
         if (msgs.length === 0 && textoInicial) {
-            const remId = mensagemBot ? 'bot' : 'sistema';
-            const remEmail = mensagemBot ? 'bot@freelink.com' : '';
-            const remNome = mensagemBot ? 'Assistente FreeLink' : 'FreeLink';
-            try {
-                const resSys = await db.query(
-                    'INSERT INTO CHAT_MENSAGEM (id_sala, remetente_id, remetente_email, remetente_nome, conteudo) VALUES ($1, $2, $3, $4, $5) RETURNING *',
-                    [salaId, remId, remEmail, remNome, String(textoInicial)]
-                );
-                return res.json({
-                    mensagens: [formatarMsgChat(resSys.rows[0])]
-                });
-            } catch (erroSys) {
-                return res.json({ mensagens: [] });
+            const { rows: mensagensExistentes } = await db.query(
+                'SELECT 1 FROM CHAT_MENSAGEM WHERE id_sala = $1 LIMIT 1',
+                [salaId]
+            );
+            if (!mensagensExistentes.length) {
+                const remId = mensagemBot ? 'bot' : 'sistema';
+                const remEmail = mensagemBot ? 'bot@freelink.com' : '';
+                const remNome = mensagemBot ? 'Assistente FreeLink' : 'FreeLink';
+                try {
+                    const resSys = await db.query(
+                        'INSERT INTO CHAT_MENSAGEM (id_sala, remetente_id, remetente_email, remetente_nome, conteudo) VALUES ($1, $2, $3, $4, $5) RETURNING *',
+                        [salaId, remId, remEmail, remNome, String(textoInicial)]
+                    );
+                    return res.json({
+                        mensagens: [formatarMsgChat(resSys.rows[0])]
+                    });
+                } catch (erroSys) {
+                    return res.json({ mensagens: [] });
+                }
             }
         }
         return res.json({ mensagens: msgs.map(formatarMsgChat) });
@@ -3838,19 +3925,28 @@ app.get('/api/chats/:chatId/mensagens', autenticar, async (req, res) => {
         ? `SELECT m.*, r.remetente_nome AS resposta_para_remetente_nome,
                   r.conteudo AS resposta_para_conteudo, r.apagado_em AS resposta_para_apagada_em
            FROM CHAT_MENSAGEM m
-           LEFT JOIN CHAT_MENSAGEM r ON r.id_mensagem = m.resposta_para_id
+           LEFT JOIN CHAT_MENSAGEM r
+             ON r.id_mensagem = m.resposta_para_id
+            AND NOT EXISTS (SELECT 1 FROM CHAT_MENSAGEM_OCULTA o WHERE o.id_mensagem = r.id_mensagem AND o.id_usuario = $3)
            WHERE m.id_sala = $1 AND m.id_mensagem > $2
+             AND NOT EXISTS (SELECT 1 FROM CHAT_MENSAGEM_OCULTA o WHERE o.id_mensagem = m.id_mensagem AND o.id_usuario = $3)
            ORDER BY m.id_mensagem ASC`
         : `SELECT m.*, r.remetente_nome AS resposta_para_remetente_nome,
                   r.conteudo AS resposta_para_conteudo, r.apagado_em AS resposta_para_apagada_em
            FROM CHAT_MENSAGEM m
-           LEFT JOIN CHAT_MENSAGEM r ON r.id_mensagem = m.resposta_para_id
+           LEFT JOIN CHAT_MENSAGEM r
+             ON r.id_mensagem = m.resposta_para_id
+            AND NOT EXISTS (SELECT 1 FROM CHAT_MENSAGEM_OCULTA o WHERE o.id_mensagem = r.id_mensagem AND o.id_usuario = $2)
            WHERE m.id_sala = $1
+             AND NOT EXISTS (SELECT 1 FROM CHAT_MENSAGEM_OCULTA o WHERE o.id_mensagem = m.id_mensagem AND o.id_usuario = $2)
            ORDER BY m.id_mensagem ASC`;
-    const params = aposId > 0 ? [chatId, aposId] : [chatId];
+    const params = aposId > 0 ? [chatId, aposId, req.idUsuario] : [chatId, req.idUsuario];
 
     try {
         await inicializacaoTabelasExtra;
+        if (!(await usuarioParticipaNaSala(chatId, req.idUsuario))) {
+            return res.status(403).json({ erro: 'Você não participa desta conversa.' });
+        }
         const { rows: msgs } = await db.query(sql, params);
         res.json({ mensagens: msgs.map(formatarMsgChat) });
     } catch (erro) {
@@ -3887,8 +3983,14 @@ app.post('/api/chats/:chatId/mensagens', autenticar, async (req, res) => {
         let mensagemRespondida = null;
         if (idResposta !== null) {
             const resultadoResposta = await db.query(
-                'SELECT id_mensagem, remetente_nome, conteudo, apagado_em FROM CHAT_MENSAGEM WHERE id_sala = $1 AND id_mensagem = $2',
-                [chatId, idResposta]
+                `SELECT id_mensagem, remetente_nome, conteudo, apagado_em
+                 FROM CHAT_MENSAGEM m
+                 WHERE m.id_sala = $1 AND m.id_mensagem = $2
+                   AND NOT EXISTS (
+                       SELECT 1 FROM CHAT_MENSAGEM_OCULTA o
+                       WHERE o.id_mensagem = m.id_mensagem AND o.id_usuario = $3
+                   )`,
+                [chatId, idResposta, req.idUsuario]
             );
             if (!resultadoResposta.rows.length) {
                 return res.status(400).json({ erro: 'A mensagem respondida não existe nesta conversa.' });
@@ -3911,12 +4013,25 @@ app.post('/api/chats/:chatId/mensagens', autenticar, async (req, res) => {
             ]
         );
 
+        if (!(await usuarioParticipaNaSala(chatId, req.idUsuario))) {
+            return res.status(403).json({ erro: 'Você não participa desta conversa.' });
+        }
+
         const rIns = await db.query(
             'INSERT INTO CHAT_MENSAGEM (id_sala, remetente_id, remetente_email, remetente_nome, conteudo, resposta_para_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *',
             [chatId, remetenteId, remetenteEmail, remetenteNome, conteudo, idResposta]
         );
 
         await db.query('UPDATE CHAT_SALA SET atualizado_em = CURRENT_TIMESTAMP WHERE id_sala = $1', [chatId]);
+        await db.query(
+            `UPDATE CHAT_PREFERENCIA_USUARIO p
+             SET conversa_apagada_em = NULL
+             FROM CHAT_SALA s
+             JOIN USUARIO u ON LOWER(u.email) = LOWER(s.participante1_email)
+                            OR LOWER(u.email) = LOWER(s.participante2_email)
+             WHERE s.id_sala = $1 AND p.id_sala = s.id_sala AND p.id_usuario = u.id_usuario`,
+            [chatId]
+        );
 
         res.status(201).json({
             mensagem: formatarMsgChat({
@@ -3983,5 +4098,45 @@ app.delete('/api/chats/:chatId/mensagens/:messageId', autenticar, async (req, re
     } catch (erro) {
         console.error('Erro ao apagar mensagem do chat:', erro.message);
         return res.status(500).json({ erro: 'Erro ao apagar mensagem' });
+    }
+});
+
+app.delete('/api/chats/:chatId/mensagens/:messageId/para-mim', autenticar, async (req, res) => {
+    const chatId = String(req.params.chatId || '').slice(0, 120);
+    const idMensagem = Number(req.params.messageId);
+    if (!Number.isSafeInteger(idMensagem) || idMensagem < 1) {
+        return res.status(400).json({ erro: 'Identificador de mensagem inválido.' });
+    }
+
+    try {
+        await inicializacaoTabelasExtra;
+        if (!(await usuarioParticipaNaSala(chatId, req.idUsuario))) {
+            return res.status(404).json({ erro: 'Mensagem não encontrada.' });
+        }
+        const { rows } = await db.query(
+            `INSERT INTO CHAT_MENSAGEM_OCULTA (id_usuario, id_mensagem)
+             SELECT $3, m.id_mensagem
+             FROM CHAT_MENSAGEM m
+             JOIN USUARIO u ON u.id_usuario = $3
+             WHERE m.id_sala = $1 AND m.id_mensagem = $2
+               AND NOT (LOWER(COALESCE(m.remetente_email, '')) = LOWER(u.email)
+                        OR m.remetente_id = 'db_' || u.id_usuario::text)
+             ON CONFLICT (id_usuario, id_mensagem) DO NOTHING
+             RETURNING id_mensagem`,
+            [chatId, idMensagem, req.idUsuario]
+        );
+        if (!rows.length) {
+            const { rows: existente } = await db.query(
+                `SELECT 1 FROM CHAT_MENSAGEM_OCULTA o
+                 JOIN CHAT_MENSAGEM m ON m.id_mensagem = o.id_mensagem
+                 WHERE o.id_usuario = $1 AND o.id_mensagem = $2 AND m.id_sala = $3`,
+                [req.idUsuario, idMensagem, chatId]
+            );
+            if (!existente.length) return res.status(404).json({ erro: 'Mensagem não encontrada ou não pode ser apagada para você.' });
+        }
+        return res.json({ ok: true });
+    } catch (erro) {
+        console.error('Erro ao apagar mensagem apenas para o usuário:', erro.message);
+        return res.status(500).json({ erro: 'Não foi possível apagar a mensagem para você.' });
     }
 });
