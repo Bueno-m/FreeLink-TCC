@@ -339,6 +339,12 @@ body.dark-mode .legal-card a {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  color: #ffffff;
+  background: linear-gradient(135deg, #047857, #065f46);
+}
+
+body.dark-mode .legal-actions .login-btn {
+  color: #ffffff;
 }
 
 .login-card #password-reset-request-form[hidden],
