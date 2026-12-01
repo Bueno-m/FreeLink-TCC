@@ -1,10 +1,10 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>FreeLink | Configurações</title>
-  <link rel="stylesheet" href="../css/Style.css?v=11">
+  <link rel="stylesheet" href="../css/Style.css?v=12">
   <link rel="stylesheet" href="../css/login.css">
   <!-- Ícones FontAwesome -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
@@ -19,7 +19,9 @@
     </div>
     <nav class="nav-links">
       <a href="index.html">Início</a>
-      <a href="postar-trabalho.html">Postar Projeto</a>
+      <a href="postar-trabalho.html" data-company-only>Postar Projeto</a>
+      <a href="carteira.html" data-company-only>Carteira</a>
+      <a href="suporte.html">Suporte</a>
       <a href="perfil.html">Meu Perfil</a>
       <a href="configuracoes.html" class="active">Configurações</a>
     </nav>
@@ -41,10 +43,12 @@
 
     <nav class="settings-anchor-nav" aria-label="Seções de configurações">
       <a href="#conta"><i class="fa-regular fa-user"></i> Conta</a>
+      <a href="#dados-bancarios" data-freelancer-only><i class="fa-solid fa-building-columns"></i> Dados Bancários</a>
       <a href="#aparencia"><i class="fa-solid fa-circle-half-stroke"></i> Aparência</a>
       <a href="#localizacao"><i class="fa-solid fa-location-dot"></i> Localização</a>
       <a href="#notificacoes"><i class="fa-regular fa-bell"></i> Notificações</a>
       <a href="#privacidade"><i class="fa-solid fa-shield-halved"></i> Dados e privacidade</a>
+      <a href="suporte.html"><i class="fa-solid fa-headset"></i> Suporte</a>
     </nav>
 
     <section class="settings-section" id="conta">
@@ -77,6 +81,103 @@
           <a href="registro.html" class="settings-button settings-button-secondary"><i class="fa-solid fa-user-plus"></i> Criar conta</a>
         </div>
       </div>
+    </section>
+
+    <section class="settings-section" id="dados-bancarios" data-freelancer-only>
+      <div class="settings-section-heading">
+        <span class="settings-section-icon"><i class="fa-solid fa-building-columns"></i></span>
+        <div>
+          <h2>Dados bancários para recebimento</h2>
+          <p>Cadastre sua conta bancária e chave Pix para registrar seus dados de recebimento. O repasse bancário real depende da configuração de um provedor de pagamentos.</p>
+        </div>
+      </div>
+      <form id="form-dados-bancarios-config" class="settings-location-card login-form">
+        <div class="bank-details-grid">
+          <label class="input-group">
+            <span>Nome do Titular *</span>
+            <div class="input-wrapper">
+              <i class="fa-regular fa-user"></i>
+              <input type="text" id="bank-titular-nome" placeholder="Nome completo ou razão social" required>
+            </div>
+          </label>
+          <label class="input-group">
+            <span>CPF / CNPJ do Titular *</span>
+            <div class="input-wrapper">
+              <i class="fa-regular fa-id-card"></i>
+              <input type="text" id="bank-titular-doc" placeholder="000.000.000-00" maxlength="18" required>
+            </div>
+          </label>
+          <label class="input-group">
+            <span>Banco *</span>
+            <div class="input-wrapper">
+              <i class="fa-solid fa-building-columns"></i>
+              <select id="bank-nome" required style="width: 100%; border: none; outline: none; background: transparent; padding: 12px 0; color: var(--text-color);">
+                <option value="">Selecione o banco</option>
+                <option value="Nubank (260)">Nubank (260)</option>
+                <option value="Banco Inter (077)">Banco Inter (077)</option>
+                <option value="Itaú Unibanco (341)">Itaú Unibanco (341)</option>
+                <option value="Banco do Brasil (001)">Banco do Brasil (001)</option>
+                <option value="Bradesco (237)">Bradesco (237)</option>
+                <option value="Santander (033)">Santander (033)</option>
+                <option value="Caixa Econômica (104)">Caixa Econômica (104)</option>
+                <option value="C6 Bank (336)">C6 Bank (336)</option>
+                <option value="Mercado Pago (323)">Mercado Pago (323)</option>
+                <option value="PagBank (290)">PagBank (290)</option>
+                <option value="Outro">Outro</option>
+              </select>
+            </div>
+          </label>
+          <label class="input-group">
+            <span>Tipo de Conta *</span>
+            <div class="input-wrapper">
+              <i class="fa-solid fa-wallet"></i>
+              <select id="bank-tipo-conta" required style="width: 100%; border: none; outline: none; background: transparent; padding: 12px 0; color: var(--text-color);">
+                <option value="Conta Corrente">Conta Corrente</option>
+                <option value="Conta Poupança">Conta Poupança</option>
+                <option value="Conta de Pagamento">Conta de Pagamento</option>
+              </select>
+            </div>
+          </label>
+          <label class="input-group">
+            <span>Agência</span>
+            <div class="input-wrapper">
+              <i class="fa-solid fa-hashtag"></i>
+              <input type="text" id="bank-agencia" placeholder="Ex: 0001">
+            </div>
+          </label>
+          <label class="input-group">
+            <span>Conta com dígito</span>
+            <div class="input-wrapper">
+              <i class="fa-solid fa-hashtag"></i>
+              <input type="text" id="bank-conta" placeholder="Ex: 123456-7">
+            </div>
+          </label>
+          <label class="input-group">
+            <span>Tipo de Chave Pix *</span>
+            <div class="input-wrapper">
+              <i class="fa-brands fa-pix"></i>
+              <select id="bank-pix-tipo" required style="width: 100%; border: none; outline: none; background: transparent; padding: 12px 0; color: var(--text-color);">
+                <option value="CPF">CPF</option>
+                <option value="E-mail">E-mail</option>
+                <option value="Telefone">Telefone</option>
+                <option value="Chave Aleatória">Chave Aleatória</option>
+                <option value="CNPJ">CNPJ</option>
+              </select>
+            </div>
+          </label>
+          <label class="input-group">
+            <span>Chave Pix *</span>
+            <div class="input-wrapper">
+              <i class="fa-solid fa-key"></i>
+              <input type="text" id="bank-pix-chave" placeholder="Informe sua chave Pix" required>
+            </div>
+          </label>
+        </div>
+        <div class="settings-notification-footer" style="margin-top: 14px;">
+          <p id="status-dados-bancarios" class="settings-status" aria-live="polite">Seus dados bancários são privados e usados apenas para repasse de pagamentos.</p>
+          <button type="submit" class="settings-button settings-button-primary"><i class="fa-solid fa-floppy-disk"></i> Salvar Dados Bancários</button>
+        </div>
+      </form>
     </section>
 
     <section class="settings-section" id="aparencia">
@@ -180,6 +281,7 @@
   </main>
 
   <script src="../js/chat-moderacao.js?v=1"></script>
-  <script src="../js/main.js?v=19"></script>
+  <script src="../js/main.js?v=20"></script>
+  <script src="../js/carteira-suporte.js?v=1"></script>
 </body>
 </html>

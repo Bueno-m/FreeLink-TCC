@@ -101,9 +101,12 @@ $$ LANGUAGE plpgsql;
 CREATE TABLE IF NOT EXISTS PLATAFORMA_PROJETO (
     id VARCHAR(80) PRIMARY KEY,
     dados_json TEXT NOT NULL,
+    criador_id VARCHAR(80),
     criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     atualizado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+
+ALTER TABLE PLATAFORMA_PROJETO ADD COLUMN IF NOT EXISTS criador_id VARCHAR(80);
 
 DROP TRIGGER IF EXISTS trg_plataforma_projeto_atualizado_em ON PLATAFORMA_PROJETO;
 CREATE TRIGGER trg_plataforma_projeto_atualizado_em
@@ -144,3 +147,174 @@ CREATE TABLE IF NOT EXISTS CHAT_MENSAGEM (
 );
 
 CREATE INDEX IF NOT EXISTS idx_chat_sala ON CHAT_MENSAGEM (id_sala, id_mensagem);
+
+-- ====================================================================
+-- CARTEIRA DIGITAL, TAXA 20%, CUSTODIA (REGRA 7 DIAS), DADOS BANCARIOS,
+-- SUPORTE COM PROVAS E AVALIACOES PUBLICAS
+-- ====================================================================
+
+CREATE TABLE IF NOT EXISTS CARTEIRA_EMPRESA (
+    id_carteira SERIAL PRIMARY KEY,
+    id_usuario INT UNIQUE NOT NULL REFERENCES USUARIO(id_usuario) ON DELETE CASCADE,
+    saldo_disponivel DECIMAL(12,2) NOT NULL DEFAULT 0.00 CHECK (saldo_disponivel >= 0),
+    saldo_retido DECIMAL(12,2) NOT NULL DEFAULT 0.00 CHECK (saldo_retido >= 0),
+    total_aportado_base DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    total_taxas_pagas DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    atualizado_em TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS CARTEIRA_TRANSACAO (
+    id_transacao SERIAL PRIMARY KEY,
+    id_usuario INT NOT NULL REFERENCES USUARIO(id_usuario) ON DELETE CASCADE,
+    projeto_id VARCHAR(80),
+    tipo VARCHAR(40) NOT NULL CHECK (tipo IN (
+        'DEPOSITO', 'RETENCAO_PROJETO', 'AJUSTE_PROJETO_RETORNO',
+        'AJUSTE_PROJETO_ADICIONAL', 'LIBERACAO_FREELANCER',
+        'LIBERACAO_AUTOMATICA_7_DIAS', 'ESTORNO_PROJETO', 'ESTORNO_DISPUTA'
+    )),
+    meio_pagamento VARCHAR(40),
+    valor_base DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    taxa_plataforma DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    valor_total DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    status VARCHAR(30) NOT NULL DEFAULT 'CONCLUIDA',
+    referencia_externa VARCHAR(120),
+    detalhes_json TEXT,
+    criado_em TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_carteira_transacao_usuario ON CARTEIRA_TRANSACAO (id_usuario, id_transacao DESC);
+
+CREATE TABLE IF NOT EXISTS RECEITA_PLATAFORMA (
+    id_receita SERIAL PRIMARY KEY,
+    id_usuario_empresa INT NOT NULL REFERENCES USUARIO(id_usuario) ON DELETE CASCADE,
+    id_transacao INT REFERENCES CARTEIRA_TRANSACAO(id_transacao) ON DELETE SET NULL,
+    projeto_id VARCHAR(80),
+    valor_base DECIMAL(12,2) NOT NULL,
+    percentual_taxa DECIMAL(5,2) NOT NULL DEFAULT 20.00,
+    valor_taxa DECIMAL(12,2) NOT NULL,
+    meio_pagamento VARCHAR(40),
+    criado_em TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS CUSTODIA_PROJETO (
+    projeto_id VARCHAR(80) PRIMARY KEY,
+    empresa_id INT NOT NULL REFERENCES USUARIO(id_usuario) ON DELETE CASCADE,
+    freelancer_id INT REFERENCES USUARIO(id_usuario) ON DELETE SET NULL,
+    proposta_id VARCHAR(80),
+    valor_orcamento_retido DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    valor_acordado DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    status VARCHAR(30) NOT NULL DEFAULT 'ORCAMENTO_RETIDO' CHECK (status IN (
+        'ORCAMENTO_RETIDO', 'EM_CUSTODIA', 'ENTREGUE', 'EM_DISPUTA',
+        'REPASSE_PENDENTE', 'REPASSE_FALHOU', 'LIBERADO', 'ESTORNADO'
+    )),
+    nota_entrega TEXT,
+    link_entrega VARCHAR(500),
+    entregue_em TIMESTAMPTZ,
+    prazo_aprovacao_em TIMESTAMPTZ,
+    disputa_aberta BOOLEAN NOT NULL DEFAULT FALSE,
+    disputa_chamado_id INT,
+    liberado_em TIMESTAMPTZ,
+    tipo_liberacao VARCHAR(40),
+    dados_bancarios_snapshot TEXT,
+    atualizado_em TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
+
+ALTER TABLE CUSTODIA_PROJETO DROP CONSTRAINT IF EXISTS custodia_projeto_status_check;
+ALTER TABLE CUSTODIA_PROJETO ADD CONSTRAINT custodia_projeto_status_check CHECK (status IN (
+    'ORCAMENTO_RETIDO', 'EM_CUSTODIA', 'ENTREGUE', 'EM_DISPUTA',
+    'REPASSE_PENDENTE', 'REPASSE_FALHOU', 'LIBERADO', 'ESTORNADO'
+));
+
+CREATE INDEX IF NOT EXISTS idx_custodia_prazo ON CUSTODIA_PROJETO (status, disputa_aberta, prazo_aprovacao_em);
+
+CREATE TABLE IF NOT EXISTS REPASSE_FREELANCER (
+    projeto_id VARCHAR(80) PRIMARY KEY REFERENCES CUSTODIA_PROJETO(projeto_id) ON DELETE CASCADE,
+    freelancer_id INT NOT NULL REFERENCES USUARIO(id_usuario) ON DELETE CASCADE,
+    valor DECIMAL(12,2) NOT NULL CHECK (valor > 0),
+    status VARCHAR(24) NOT NULL DEFAULT 'PENDENTE' CHECK (status IN (
+        'PENDENTE', 'ENVIANDO', 'PROCESSANDO', 'CONCLUIDO', 'FALHOU', 'RECONCILIAR'
+    )),
+    asaas_transfer_id VARCHAR(80) UNIQUE,
+    referencia_externa VARCHAR(120) NOT NULL UNIQUE,
+    dados_bancarios_snapshot TEXT NOT NULL,
+    motivo_falha TEXT,
+    comprovante_url TEXT,
+    tentativa_em TIMESTAMPTZ,
+    criado_em TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+    atualizado_em TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS ASAAS_EVENTO_PROCESSADO (
+    evento_id VARCHAR(180) PRIMARY KEY,
+    processado_em TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS DADOS_BANCARIOS (
+    id_dados_bancarios SERIAL PRIMARY KEY,
+    id_usuario INT UNIQUE NOT NULL REFERENCES USUARIO(id_usuario) ON DELETE CASCADE,
+    titular_nome VARCHAR(150) NOT NULL,
+    titular_documento VARCHAR(20) NOT NULL,
+    banco VARCHAR(100) NOT NULL,
+    tipo_conta VARCHAR(30) NOT NULL,
+    agencia VARCHAR(20),
+    conta VARCHAR(30),
+    pix_tipo VARCHAR(30),
+    pix_chave VARCHAR(150) NOT NULL,
+    atualizado_em TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS SUPORTE_CHAMADO (
+    id_chamado SERIAL PRIMARY KEY,
+    id_usuario_abertura INT NOT NULL REFERENCES USUARIO(id_usuario) ON DELETE CASCADE,
+    tipo_usuario_abertura VARCHAR(20) NOT NULL,
+    projeto_id VARCHAR(80),
+    categoria VARCHAR(80) NOT NULL,
+    assunto VARCHAR(200) NOT NULL,
+    descricao TEXT NOT NULL,
+    status VARCHAR(30) NOT NULL DEFAULT 'ABERTO' CHECK (status IN ('ABERTO', 'EM_ANALISE', 'RESOLVIDO', 'ENCERRADO')),
+    resolucao TEXT,
+    criado_em TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+    atualizado_em TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_suporte_chamado_usuario ON SUPORTE_CHAMADO (id_usuario_abertura, id_chamado DESC);
+
+CREATE TABLE IF NOT EXISTS SUPORTE_MENSAGEM (
+    id_mensagem SERIAL PRIMARY KEY,
+    id_chamado INT NOT NULL REFERENCES SUPORTE_CHAMADO(id_chamado) ON DELETE CASCADE,
+    id_usuario INT REFERENCES USUARIO(id_usuario) ON DELETE SET NULL,
+    remetente_nome VARCHAR(150) NOT NULL,
+    remetente_papel VARCHAR(30) NOT NULL,
+    mensagem TEXT NOT NULL,
+    criado_em TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS SUPORTE_ANEXO (
+    id_anexo SERIAL PRIMARY KEY,
+    id_chamado INT NOT NULL REFERENCES SUPORTE_CHAMADO(id_chamado) ON DELETE CASCADE,
+    id_mensagem INT REFERENCES SUPORTE_MENSAGEM(id_mensagem) ON DELETE CASCADE,
+    id_usuario INT NOT NULL REFERENCES USUARIO(id_usuario) ON DELETE CASCADE,
+    nome_arquivo VARCHAR(255) NOT NULL,
+    mime_type VARCHAR(80) NOT NULL,
+    tamanho_bytes INT NOT NULL,
+    caminho_arquivo VARCHAR(255),
+    dados_base64 TEXT,
+    criado_em TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS AVALIACAO_PLATAFORMA (
+    id_avaliacao VARCHAR(80) PRIMARY KEY,
+    projeto_id VARCHAR(80) NOT NULL,
+    projeto_titulo VARCHAR(200),
+    avaliador_id INT REFERENCES USUARIO(id_usuario) ON DELETE SET NULL,
+    avaliador_nome VARCHAR(150) NOT NULL,
+    avaliado_id INT REFERENCES USUARIO(id_usuario) ON DELETE SET NULL,
+    avaliado_email VARCHAR(150),
+    papel_avaliador VARCHAR(20) NOT NULL CHECK (papel_avaliador IN ('contratante', 'freelancer')),
+    estrelas SMALLINT NOT NULL CHECK (estrelas >= 1 AND estrelas <= 5),
+    comentario TEXT NOT NULL,
+    tags_json TEXT,
+    criado_em TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_avaliacao_avaliado ON AVALIACAO_PLATAFORMA (avaliado_id, avaliado_email);

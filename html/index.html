@@ -5,7 +5,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>FreeLink - Encontre Freelancers e Projetos Incríveis</title>
-  <link rel="stylesheet" href="../css/Style.css?v=11">
+  <link rel="stylesheet" href="../css/Style.css?v=12">
   <!-- Ícones do FontAwesome -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 </head>
@@ -403,7 +403,7 @@
           </button>
         </div>
 
-        <a href="postar-trabalho.html" class="see-more" style="font-weight: 600; display: inline-flex; align-items: center; gap: 6px;">
+        <a href="postar-trabalho.html" id="btn-publicar-projeto-feed" data-company-only class="see-more" style="font-weight: 600; display: inline-flex; align-items: center; gap: 6px;">
           <i class="fa-solid fa-plus-circle"></i> Publicar Novo Projeto &gt;
         </a>
       </div>
@@ -439,7 +439,8 @@
         <h4>Para Clientes</h4>
         <ul>
           <li><a href="registro.html?tipo=contratante">Como Contratar</a></li>
-          <li><a href="postar-trabalho.html">Publicar Projeto</a></li>
+          <li data-company-only><a href="postar-trabalho.html" data-company-only>Publicar Projeto</a></li>
+          <li data-company-only><a href="carteira.html" data-company-only>Carteira Digital</a></li>
           <li><a href="#como-funciona">Garantia de Pagamento</a></li>
           <li><a href="index.html">Buscar Freelancers</a></li>
         </ul>
@@ -450,7 +451,7 @@
         <ul>
           <li><a href="registro.html?tipo=freelancer">Criar Perfil de Especialista</a></li>
           <li><a href="#projetos-destaque">Oportunidades em Aberto</a></li>
-          <li><a href="configuracoes.html">Central de Ajuda</a></li>
+          <li><a href="suporte.html">Suporte e Mediação</a></li>
           <li><a href="perfil.html">Gerenciar Portfólio</a></li>
         </ul>
       </div>
@@ -475,7 +476,7 @@
 
   <!-- Script principal do projeto -->
   <script src="../js/chat-moderacao.js?v=1"></script>
-  <script src="../js/main.js?v=19"></script>
+  <script src="../js/main.js?v=20"></script>
   <script>
     (async function carregarMetricas() {
       const set = (id, texto) => { const el = document.getElementById(id); if (el) el.textContent = texto; };

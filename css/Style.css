@@ -5111,3 +5111,364 @@ textarea {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* ====================================================================
+   CARTEIRA DIGITAL, TAXA 20%, CUSTODIA 7 DIAS, STATUS E SUPORTE
+   ==================================================================== */
+.project-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  margin-bottom: 10px;
+}
+
+.project-status-pill.status-concluido {
+  background: rgba(16, 185, 129, 0.14);
+  color: var(--primary-dark);
+  border: 1px solid var(--primary-border);
+}
+
+body.dark-mode .project-status-pill.status-concluido {
+  color: #34d399;
+}
+
+.project-status-pill.status-andamento {
+  background: rgba(37, 99, 235, 0.12);
+  color: var(--blue-color);
+  border: 1px solid rgba(37, 99, 235, 0.28);
+}
+
+.project-status-pill.status-disputa {
+  background: rgba(245, 158, 11, 0.14);
+  color: #d97706;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.wallet-fee-breakdown {
+  background: var(--primary-light);
+  border: 1.5px solid var(--primary-border);
+  border-radius: 14px;
+  padding: 16px 18px;
+  margin: 14px 0;
+}
+
+.wallet-fee-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font-size: 13.5px;
+  color: var(--text-color);
+  padding: 4px 0;
+}
+
+.wallet-fee-row.total {
+  border-top: 1px dashed var(--primary-border);
+  margin-top: 8px;
+  padding-top: 10px;
+  font-size: 15.5px;
+  font-weight: 800;
+  color: var(--text-heading);
+}
+
+.wallet-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.wallet-stat-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 16px;
+  padding: 20px 22px;
+  box-shadow: var(--shadow-sm);
+}
+
+.wallet-stat-card .stat-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wallet-stat-card .stat-amount {
+  font-size: 24px;
+  font-weight: 800;
+  color: var(--text-heading);
+}
+
+.wallet-stat-card .stat-amount.highlight {
+  color: var(--primary-color);
+}
+
+.wallet-main-grid {
+  display: grid;
+  grid-template-columns: 1.05fr 1fr;
+  gap: 24px;
+  align-items: start;
+}
+
+.payment-methods-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin: 10px 0 16px;
+}
+
+.payment-method-card {
+  background: var(--bg-input);
+  border: 1.5px solid var(--border-color);
+  border-radius: 12px;
+  padding: 12px 10px;
+  text-align: center;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-heading);
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.payment-method-card i {
+  font-size: 20px;
+  color: var(--primary-color);
+}
+
+.payment-method-card.selected {
+  border-color: var(--primary-color);
+  background: var(--primary-light);
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.15);
+}
+
+.wallet-tx-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.wallet-tx-item {
+  background: var(--bg-input);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  padding: 14px 16px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.wallet-sandbox-box {
+  background: var(--bg-input);
+  border: 1.5px dashed var(--primary-color);
+  border-radius: 14px;
+  padding: 16px;
+  margin-top: 14px;
+}
+
+.wallet-code-box {
+  background: var(--bg-page);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-family: monospace;
+  font-size: 12px;
+  word-break: break-all;
+  margin: 8px 0 12px;
+  color: var(--text-heading);
+}
+
+.escrow-status-card {
+  background: var(--bg-card);
+  border: 1.5px solid var(--primary-border);
+  border-radius: 16px;
+  padding: 22px 26px;
+  margin-bottom: 22px;
+  box-shadow: var(--shadow-sm);
+}
+
+.escrow-status-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.escrow-countdown-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 700;
+  background: rgba(245, 158, 11, 0.14);
+  color: #b45309;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+body.dark-mode .escrow-countdown-pill {
+  color: #fbbf24;
+}
+
+.escrow-actions-row {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+
+.support-layout {
+  display: grid;
+  grid-template-columns: 360px 1fr;
+  gap: 24px;
+  align-items: start;
+}
+
+.support-ticket-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.support-ticket-item {
+  width: 100%;
+  text-align: left;
+  background: var(--bg-input);
+  border: 1.5px solid var(--border-color);
+  border-radius: 12px;
+  padding: 14px;
+  cursor: pointer;
+  color: var(--text-color);
+}
+
+.support-ticket-item.active,
+.support-ticket-item:hover {
+  border-color: var(--primary-color);
+  background: var(--primary-light);
+}
+
+.support-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.support-status-badge.st-aberto { background: rgba(245, 158, 11, 0.15); color: #d97706; }
+.support-status-badge.st-analise { background: rgba(37, 99, 235, 0.14); color: var(--blue-color); }
+.support-status-badge.st-resolvido { background: rgba(16, 185, 129, 0.15); color: var(--primary-dark); }
+
+.support-proof-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.support-proof-thumb {
+  width: 96px;
+  height: 96px;
+  border-radius: 10px;
+  object-fit: cover;
+  border: 1px solid var(--border-color);
+  cursor: zoom-in;
+  background: var(--bg-page);
+}
+
+.support-preview-chip {
+  position: relative;
+  display: inline-block;
+}
+
+.support-preview-remove {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: none;
+  background: #ef4444;
+  color: #fff;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.support-message-card {
+  background: var(--bg-input);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  padding: 14px 16px;
+  margin-bottom: 12px;
+}
+
+.support-message-card.role-admin {
+  border-color: var(--primary-border);
+  background: var(--primary-light);
+}
+
+.support-lightbox-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.85);
+  z-index: 100001;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.support-lightbox-overlay img {
+  max-width: 92vw;
+  max-height: 88vh;
+  border-radius: 12px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+}
+
+.bank-details-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 14px;
+}
+
+.company-history-item {
+  background: var(--bg-input);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  padding: 14px 16px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 900px) {
+  .wallet-main-grid,
+  .support-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 540px) {
+  .payment-methods-grid {
+    grid-template-columns: 1fr;
+  }
+}

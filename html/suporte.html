@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FreeLink | Canal de Suporte e Mediação</title>
+  <link rel="stylesheet" href="../css/Style.css?v=12">
+  <link rel="stylesheet" href="../css/login.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+</head>
+<body>
+
+  <header class="navbar">
+    <div class="logo">
+      <a href="index.html"><img src="../img/imagem.png" alt="FreeLink" class="brand-logo"></a>
+      <button class="nav-toggle" aria-label="Abrir menu"><i class="fa-solid fa-bars"></i></button>
+    </div>
+    <nav class="nav-links">
+      <a href="index.html">Início</a>
+      <a href="postar-trabalho.html" data-company-only>Postar Projeto</a>
+      <a href="carteira.html" data-company-only>Carteira</a>
+      <a href="suporte.html" class="active">Suporte</a>
+      <a href="perfil.html">Meu Perfil</a>
+      <a href="configuracoes.html">Configurações</a>
+    </nav>
+    <div class="auth-buttons" id="auth-buttons-container">
+      <a href="login.html" class="btn-login">Entrar</a>
+      <a href="registro.html" class="btn-register">Cadastrar</a>
+    </div>
+  </header>
+
+  <main class="container" style="max-width: 1160px;">
+    <section class="settings-page-header" style="margin-bottom: 24px;">
+      <div>
+        <span class="settings-eyebrow">Central de Mediação &amp; Atendimento FreeLink</span>
+        <h1><i class="fa-solid fa-headset" style="color: var(--primary-color);"></i> Suporte e Mediação com Provas</h1>
+        <p>Canal oficial para empresas e freelancers resolverem divergências de pagamento, entrega ou aprovação anexando imagens como provas.</p>
+      </div>
+      <a href="index.html" class="settings-back-link"><i class="fa-solid fa-arrow-left"></i> Voltar ao início</a>
+    </section>
+
+    <div class="support-layout">
+      <!-- Coluna Esquerda: Novo Chamado + Lista -->
+      <div style="display: flex; flex-direction: column; gap: 20px;">
+        <section class="card-section" style="margin-bottom: 0;">
+          <h2 class="section-title" style="font-size: 17px;"><i class="fa-solid fa-circle-plus"></i> Abrir Novo Chamado</h2>
+          <form id="form-suporte-novo" class="login-form">
+            <label class="input-group">
+              <span>Motivo / Categoria *</span>
+              <div class="input-wrapper">
+                <i class="fa-solid fa-tag"></i>
+                <select id="suporte-categoria" required style="width: 100%; border: none; outline: none; background: transparent; padding: 12px 0; color: var(--text-color);">
+                  <option value="Divergência na entrega / aprovação">Divergência na entrega / aprovação</option>
+                  <option value="Pagamento não efetuado / retido">Pagamento não efetuado / retido</option>
+                  <option value="Dúvida sobre Carteira ou Taxa 20%">Dúvida sobre Carteira ou Taxa 20%</option>
+                  <option value="Comportamento inadequado ou fraude">Comportamento inadequado ou fraude</option>
+                  <option value="Outro problema">Outro problema</option>
+                </select>
+              </div>
+            </label>
+
+            <label class="input-group">
+              <span>Projeto Relacionado (opcional)</span>
+              <div class="input-wrapper">
+                <i class="fa-solid fa-briefcase"></i>
+                <select id="suporte-projeto" style="width: 100%; border: none; outline: none; background: transparent; padding: 12px 0; color: var(--text-color);">
+                  <option value="">Nenhum projeto específico</option>
+                </select>
+              </div>
+            </label>
+
+            <label class="input-group" id="suporte-disputa-row" style="display: none; flex-direction: row; align-items: center; gap: 8px; cursor: pointer;">
+              <input type="checkbox" id="suporte-abrir-disputa" checked>
+              <span style="font-size: 12.5px; color: var(--text-muted);">Pausar liberação automática de 7 dias neste projeto até análise do FreeLink</span>
+            </label>
+
+            <label class="input-group">
+              <span>Assunto *</span>
+              <div class="input-wrapper">
+                <i class="fa-solid fa-pen"></i>
+                <input type="text" id="suporte-assunto" placeholder="Resumo objetivo do ocorrido" required maxlength="200">
+              </div>
+            </label>
+
+            <label class="input-group">
+              <span>Descrição Detalhada *</span>
+              <div class="input-wrapper" style="align-items: flex-start; padding-top: 10px;">
+                <i class="fa-solid fa-align-left" style="margin-top: 4px;"></i>
+                <textarea id="suporte-descricao" rows="4" placeholder="Explique o que aconteceu, datas, valores ou acordos no chat..." required style="width: 100%; border: none; outline: none; background: transparent; font-family: inherit; color: var(--text-color); resize: vertical;"></textarea>
+              </div>
+            </label>
+
+            <label class="input-group">
+              <span>Anexar Imagens como Provas (prints, comprovantes, entregas - até 4)</span>
+              <div class="input-wrapper" style="padding: 10px 12px; display: block;">
+                <input type="file" id="suporte-anexos" accept="image/png,image/jpeg,image/webp,image/gif" multiple style="width: 100%; font-size: 13px;">
+              </div>
+              <div id="suporte-preview-novo" class="support-proof-grid"></div>
+            </label>
+
+            <button type="submit" class="login-btn" id="btn-enviar-chamado">
+              <i class="fa-solid fa-paper-plane"></i> Enviar Chamado com Provas
+            </button>
+          </form>
+        </section>
+
+        <section class="card-section" style="margin-bottom: 0;">
+          <h2 class="section-title" style="font-size: 17px;"><i class="fa-solid fa-inbox"></i> Meus Chamados</h2>
+          <div id="suporte-lista-chamados" class="support-ticket-list">
+            <p style="font-size: 13px; color: var(--text-muted);">Carregando chamados...</p>
+          </div>
+        </section>
+      </div>
+
+      <!-- Coluna Direita: Conversa e Provas do Chamado Selecionado -->
+      <section class="card-section" id="suporte-detalhe-container" style="margin-bottom: 0;">
+        <div style="text-align: center; padding: 40px 20px; color: var(--text-muted);">
+          <i class="fa-regular fa-comments" style="font-size: 40px; margin-bottom: 12px; opacity: 0.6;"></i>
+          <h3 style="color: var(--text-heading); margin-bottom: 6px;">Selecione ou abra um chamado</h3>
+          <p style="font-size: 13.5px;">Aqui você acompanha as respostas do suporte FreeLink e visualiza todas as imagens de prova anexadas.</p>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script src="../js/chat-moderacao.js?v=1"></script>
+  <script src="../js/main.js?v=20"></script>
+  <script src="../js/carteira-suporte.js?v=1"></script>
+</body>
+</html>

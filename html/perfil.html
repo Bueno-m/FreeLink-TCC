@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>FreeLink | Perfil Profissional</title>
-  <link rel="stylesheet" href="../css/Style.css?v=11">
+  <link rel="stylesheet" href="../css/Style.css?v=12">
   <link rel="stylesheet" href="../css/perfil.css?v=4">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 </head>
@@ -18,7 +18,9 @@
     </div>
     <nav class="nav-links">
       <a href="index.html">Início</a>
-      <a href="postar-trabalho.html">Postar Projeto</a>
+      <a href="postar-trabalho.html" data-company-only>Postar Projeto</a>
+      <a href="carteira.html" data-company-only>Carteira</a>
+      <a href="suporte.html">Suporte</a>
       <a href="perfil.html" class="active">Meu Perfil</a>
       <a href="configuracoes.html">Configurações</a>
     </nav>
@@ -125,7 +127,7 @@
 
         <div class="profile-company-facts hidden" id="profileCompanyFacts" data-profile-kind="company">
           <div class="company-fact">
-            <span class="stat-label">Setor</span>
+            <span class="stat-label">Segmento / Setor</span>
             <strong id="companyFactSector">Não informado</strong>
           </div>
           <div class="company-fact">
@@ -135,6 +137,14 @@
           <div class="company-fact">
             <span class="stat-label">Orçamento médio</span>
             <strong id="companyFactBudget">Não informado</strong>
+          </div>
+          <div class="company-fact">
+            <span class="stat-label">Projetos na plataforma</span>
+            <strong id="companyFactProjects">0 publicados</strong>
+          </div>
+          <div class="company-fact">
+            <span class="stat-label">Avaliação da Empresa</span>
+            <strong id="companyFactRating">Sem avaliações</strong>
           </div>
         </div>
 
@@ -256,6 +266,110 @@
           </div>
         </section>
 
+        <!-- SEÇÃO PRIVADA DO FREELANCER: DADOS BANCÁRIOS & RECEBIMENTOS -->
+        <section class="clean-card edit-only" id="freelancerBankingCard" style="display: none;">
+          <div class="clean-card-header">
+            <h3 class="clean-card-title">
+              <i class="fa-solid fa-building-columns"></i> Dados Bancários &amp; Recebimentos (Privado)
+            </h3>
+            <a href="configuracoes.html#dados-bancarios" class="btn-card-action" title="Editar em Configurações" style="text-decoration: none; font-size: 13px; color: var(--primary-color); font-weight: 700;">
+              <i class="fa-solid fa-gear"></i> Configurações
+            </a>
+          </div>
+          <p style="font-size: 13px; color: var(--text-muted); margin-bottom: 14px;">
+            Somente você vê esta seção. Cadastre sua conta e chave Pix para registrar seus dados de recebimento. O repasse bancário real depende da configuração de um provedor de pagamentos.
+          </p>
+          <form id="form-dados-bancarios-perfil" class="login-form">
+            <div class="bank-details-grid">
+              <label class="input-group">
+                <span>Titular da Conta *</span>
+                <div class="input-wrapper">
+                  <i class="fa-regular fa-user"></i>
+                  <input type="text" id="perfil-bank-titular" placeholder="Nome completo" required>
+                </div>
+              </label>
+              <label class="input-group">
+                <span>CPF / CNPJ do Titular *</span>
+                <div class="input-wrapper">
+                  <i class="fa-regular fa-id-card"></i>
+                  <input type="text" id="perfil-bank-doc" placeholder="000.000.000-00" maxlength="18" required>
+                </div>
+              </label>
+              <label class="input-group">
+                <span>Banco *</span>
+                <div class="input-wrapper">
+                  <i class="fa-solid fa-building-columns"></i>
+                  <select id="perfil-bank-nome" required style="width: 100%; border: none; outline: none; background: transparent; padding: 12px 0; color: var(--text-color);">
+                    <option value="">Selecione o banco</option>
+                    <option value="Nubank (260)">Nubank (260)</option>
+                    <option value="Banco Inter (077)">Banco Inter (077)</option>
+                    <option value="Itaú Unibanco (341)">Itaú Unibanco (341)</option>
+                    <option value="Banco do Brasil (001)">Banco do Brasil (001)</option>
+                    <option value="Bradesco (237)">Bradesco (237)</option>
+                    <option value="Santander (033)">Santander (033)</option>
+                    <option value="Caixa Econômica (104)">Caixa Econômica (104)</option>
+                    <option value="C6 Bank (336)">C6 Bank (336)</option>
+                    <option value="Mercado Pago (323)">Mercado Pago (323)</option>
+                    <option value="PagBank (290)">PagBank (290)</option>
+                    <option value="Outro">Outro</option>
+                  </select>
+                </div>
+              </label>
+              <label class="input-group">
+                <span>Tipo de Conta *</span>
+                <div class="input-wrapper">
+                  <i class="fa-solid fa-wallet"></i>
+                  <select id="perfil-bank-tipo" required style="width: 100%; border: none; outline: none; background: transparent; padding: 12px 0; color: var(--text-color);">
+                    <option value="Conta Corrente">Conta Corrente</option>
+                    <option value="Conta Poupança">Conta Poupança</option>
+                    <option value="Conta de Pagamento">Conta de Pagamento</option>
+                  </select>
+                </div>
+              </label>
+              <label class="input-group">
+                <span>Agência</span>
+                <div class="input-wrapper">
+                  <i class="fa-solid fa-hashtag"></i>
+                  <input type="text" id="perfil-bank-agencia" placeholder="Ex: 0001">
+                </div>
+              </label>
+              <label class="input-group">
+                <span>Conta com dígito</span>
+                <div class="input-wrapper">
+                  <i class="fa-solid fa-hashtag"></i>
+                  <input type="text" id="perfil-bank-conta" placeholder="Ex: 123456-7">
+                </div>
+              </label>
+              <label class="input-group">
+                <span>Tipo de Chave Pix *</span>
+                <div class="input-wrapper">
+                  <i class="fa-brands fa-pix"></i>
+                  <select id="perfil-bank-pix-tipo" required style="width: 100%; border: none; outline: none; background: transparent; padding: 12px 0; color: var(--text-color);">
+                    <option value="CPF">CPF</option>
+                    <option value="E-mail">E-mail</option>
+                    <option value="Telefone">Telefone</option>
+                    <option value="Chave Aleatória">Chave Aleatória</option>
+                    <option value="CNPJ">CNPJ</option>
+                  </select>
+                </div>
+              </label>
+              <label class="input-group">
+                <span>Chave Pix *</span>
+                <div class="input-wrapper">
+                  <i class="fa-solid fa-key"></i>
+                  <input type="text" id="perfil-bank-pix-chave" placeholder="Sua chave Pix" required>
+                </div>
+              </label>
+            </div>
+            <div style="margin-top: 14px; display: flex; justify-content: flex-end;">
+              <button type="submit" class="btn-edit-profile" style="border: none;">
+                <i class="fa-solid fa-floppy-disk"></i> Salvar Dados Bancários
+              </button>
+            </div>
+          </form>
+          <div id="freelancerPayoutsList" style="margin-top: 18px;"></div>
+        </section>
+
       </div>
     </div>
 
@@ -267,8 +381,24 @@
           </div>
           <dl class="company-profile-details">
             <div>
+              <dt>Nome fantasia</dt>
+              <dd id="companyTradeName">Não informado</dd>
+            </div>
+            <div>
               <dt>Razão social</dt>
               <dd id="companyLegalName">Não informado</dd>
+            </div>
+            <div id="companyCnpjRow" class="hidden">
+              <dt>CNPJ</dt>
+              <dd id="companyCnpjDisplay"></dd>
+            </div>
+            <div id="companyFoundingRow" class="hidden">
+              <dt>Fundação</dt>
+              <dd id="companyFounding"></dd>
+            </div>
+            <div id="companyWorkModelRow" class="hidden">
+              <dt>Modelo de trabalho preferido</dt>
+              <dd id="companyWorkModel"></dd>
             </div>
             <div id="companyRepresentativeRow" class="hidden">
               <dt>Responsável</dt>
@@ -278,10 +408,17 @@
               <dt>Cargo do responsável</dt>
               <dd id="companyRepresentativeRole"></dd>
             </div>
+            <div id="companyPhoneRow" class="hidden">
+              <dt>Telefone comercial</dt>
+              <dd id="companyPhone"></dd>
+            </div>
           </dl>
           <button type="button" class="btn-add-section edit-only" onclick="openEditModal(null, 'pane-company')">
             <i class="fa-solid fa-pen"></i> Editar dados da empresa
           </button>
+          <a href="carteira.html" class="btn-add-section edit-only" style="text-decoration: none; margin-top: 10px; justify-content: center;">
+            <i class="fa-solid fa-wallet"></i> Acessar Carteira Digital
+          </a>
         </section>
 
         <section class="clean-card hidden" id="companyOnlineCard">
@@ -318,6 +455,30 @@
             </button>
           </div>
           <div id="companyServicesSection"></div>
+        </section>
+
+        <section class="clean-card">
+          <div class="clean-card-header">
+            <h3 class="clean-card-title"><i class="fa-solid fa-award"></i> Cultura &amp; Diferenciais para Freelancers</h3>
+            <button type="button" class="btn-card-action edit-only" onclick="openEditModal(null, 'pane-company')" title="Editar diferenciais da empresa">
+              <i class="fa-solid fa-pen"></i>
+            </button>
+          </div>
+          <div id="companyCultureSection"></div>
+        </section>
+
+        <section class="clean-card">
+          <div class="clean-card-header">
+            <h3 class="clean-card-title"><i class="fa-solid fa-briefcase"></i> Histórico de Projetos Publicados</h3>
+          </div>
+          <div id="companyProjectsHistorySection"></div>
+        </section>
+
+        <section class="clean-card">
+          <div class="clean-card-header">
+            <h3 class="clean-card-title"><i class="fa-solid fa-star"></i> Avaliações de Freelancers</h3>
+          </div>
+          <div id="companyReviewsSection"></div>
         </section>
       </div>
     </div>
@@ -403,10 +564,7 @@
                 <span>Tipo de Conta</span>
                 <div class="input-wrapper">
                   <i class="fa-solid fa-user-gear"></i>
-                  <select id="editTipo" style="width: 100%; border: none; outline: none; background: transparent; padding: 12px 0; font-size: 0.95rem; color: var(--text-color); cursor: pointer;">
-                    <option value="freelancer">Freelancer (Presto serviços)</option>
-                    <option value="contratante">Contratante (Publico projetos)</option>
-                  </select>
+                  <input type="text" id="editTipoDisplay" value="Freelancer (Presto serviços)" readonly style="cursor: default; opacity: 0.85;">
                 </div>
               </label>
 
@@ -491,6 +649,33 @@
                   <input type="url" id="editCompanySocial" placeholder="https://www.linkedin.com/company/...">
                 </div>
               </label>
+              <label class="input-group">
+                <span>Data de Fundação</span>
+                <div class="input-wrapper">
+                  <i class="fa-regular fa-calendar"></i>
+                  <input type="date" id="editCompanyFounding">
+                </div>
+              </label>
+              <label class="input-group">
+                <span>Telefone Comercial</span>
+                <div class="input-wrapper">
+                  <i class="fa-solid fa-phone"></i>
+                  <input type="tel" id="editCompanyPhone" placeholder="(11) 3456-7890" maxlength="15">
+                </div>
+              </label>
+              <label class="input-group">
+                <span>Modelo de Trabalho Preferido</span>
+                <div class="input-wrapper">
+                  <i class="fa-solid fa-laptop-house"></i>
+                  <select id="editCompanyWorkModel" style="width: 100%; border: none; outline: none; background: transparent; padding: 12px 0; color: var(--text-color);">
+                    <option value="">Selecione</option>
+                    <option value="Remoto">100% Remoto</option>
+                    <option value="Híbrido">Híbrido</option>
+                    <option value="Presencial">Presencial</option>
+                    <option value="Remoto / Híbrido">Remoto ou Híbrido</option>
+                  </select>
+                </div>
+              </label>
             </div>
 
             <div class="modal-section-title"><i class="fa-regular fa-file-lines"></i> Apresentação e serviços</div>
@@ -506,6 +691,13 @@
               <div class="input-wrapper" style="align-items: flex-start; padding-top: 10px;">
                 <i class="fa-solid fa-handshake" style="margin-top: 4px;"></i>
                 <textarea id="editCompanyServices" rows="3" placeholder="Ex.: Desenvolvimento de sites, design, marketing digital" style="width: 100%; border: none; outline: none; background: transparent; padding: 4px 0 10px; font-family: inherit; font-size: 0.95rem; color: var(--text-color); resize: vertical;"></textarea>
+              </div>
+            </label>
+            <label class="input-group">
+              <span>Cultura &amp; Diferenciais para Freelancers</span>
+              <div class="input-wrapper" style="align-items: flex-start; padding-top: 10px;">
+                <i class="fa-solid fa-award" style="margin-top: 4px;"></i>
+                <textarea id="editCompanyCulture" rows="3" placeholder="Ex.: Briefing claro, reuniões objetivas, possibilidade de projetos recorrentes..." style="width: 100%; border: none; outline: none; background: transparent; padding: 4px 0 10px; font-family: inherit; font-size: 0.95rem; color: var(--text-color); resize: vertical;"></textarea>
               </div>
             </label>
           </div>
@@ -750,7 +942,8 @@
 
   <!-- SCRIPT PRINCIPAL & CONTROLADOR DO PERFIL -->
   <script src="../js/chat-moderacao.js?v=1"></script>
-  <script src="../js/main.js?v=19"></script>
+  <script src="../js/main.js?v=20"></script>
+  <script src="../js/carteira-suporte.js?v=1"></script>
   <script>
     // ====================================================================
     // GERENCIAMENTO DINÂMICO E LIMPO DO PERFIL (FREELINK)
@@ -815,14 +1008,38 @@
       }
     }
 
-    function renderizarPerfilEmpresa(usuario) {
+    function renderizarPerfilEmpresa(usuario, isMeuProprioPerfil) {
       const setor = usuario.setor || String(usuario.especialidade || '').replace(/^Empresa\s*[·-]\s*/i, '');
+      const nomeFantasia = usuario.empresa || usuario.nome || '';
       definirTexto('companyFactSector', setor, 'Não informado');
       definirTexto('companyFactSize', usuario.porte, 'Não informado');
       definirTexto('companyFactBudget', usuario.orcamentoMedio, 'Não informado');
+      definirTexto('companyTradeName', nomeFantasia, 'Não informado');
       definirTexto('companyLegalName', usuario.razaoSocial, 'Não informado');
       definirTexto('companyRepresentative', usuario.responsavel, '');
       definirTexto('companyRepresentativeRole', usuario.cargoResponsavel, '');
+      definirTexto('companyWorkModel', usuario.modeloTrabalho, '');
+      definirTexto('companyPhone', usuario.telefoneComercial || usuario.telefone, '');
+
+      const cnpjTexto = isMeuProprioPerfil
+        ? (usuario.cnpj || usuario.documento || '')
+        : (usuario.cnpjMascarado || (usuario.cnpjVerificado ? 'CNPJ verificado' : ''));
+      definirTexto('companyCnpjDisplay', cnpjTexto, '');
+      const cnpjRow = document.getElementById('companyCnpjRow');
+      if (cnpjRow) cnpjRow.classList.toggle('hidden', !String(cnpjTexto || '').trim());
+
+      const dataFundFmt = usuario.dataFundacao
+        ? new Date(usuario.dataFundacao + 'T12:00:00').toLocaleDateString('pt-BR')
+        : '';
+      definirTexto('companyFounding', dataFundFmt, '');
+      const foundingRow = document.getElementById('companyFoundingRow');
+      if (foundingRow) foundingRow.classList.toggle('hidden', !String(dataFundFmt || '').trim());
+
+      const workModelRow = document.getElementById('companyWorkModelRow');
+      if (workModelRow) workModelRow.classList.toggle('hidden', !String(usuario.modeloTrabalho || '').trim());
+
+      const phoneRow = document.getElementById('companyPhoneRow');
+      if (phoneRow) phoneRow.classList.toggle('hidden', !String(usuario.telefoneComercial || usuario.telefone || '').trim());
 
       const representanteRow = document.getElementById('companyRepresentativeRow');
       if (representanteRow) representanteRow.classList.toggle('hidden', !String(usuario.responsavel || '').trim());
@@ -844,6 +1061,76 @@
           ? `<div class="company-service-tags">${servicos.map(item => `<span class="skill-pill">${escapeHtml(item)}</span>`).join('')}</div>`
           : '<div class="empty-state-clean"><p class="empty-state-text">Informe os serviços que sua empresa costuma contratar.</p></div>';
       }
+
+      const diferenciais = String(usuario.diferenciais || '').trim();
+      const cultureSection = document.getElementById('companyCultureSection');
+      if (cultureSection) {
+        cultureSection.innerHTML = diferenciais
+          ? `<div class="bio-formatted-text">${escapeHtml(diferenciais)}</div>`
+          : '<div class="empty-state-clean"><p class="empty-state-text">Descreva como sua empresa trabalha com freelancers, prazos e comunicação.</p></div>';
+      }
+
+      // Estatísticas de projetos da empresa (servidor ou localStorage)
+      const todosProjetos = typeof obterProjetos === 'function' ? obterProjetos() : [];
+      const emailEmp = String(usuario.email || '').trim().toLowerCase();
+      const idEmp = String(usuario.dbId || usuario.id || '').replace(/^(db_|google_)/i, '');
+      const projetosDaEmpresa = todosProjetos.filter(p => {
+        const pid = String(p.criadorId || '').replace(/^(db_|google_)/i, '');
+        const pmail = String(p.criadorEmail || '').trim().toLowerCase();
+        return (idEmp && pid && idEmp === pid) || (emailEmp && pmail && emailEmp === pmail) || (!p.criadorId && p.empresa && nomeFantasia && p.empresa.toLowerCase() === nomeFantasia.toLowerCase());
+      });
+
+      const stats = usuario.projetosStats || {
+        publicados: projetosDaEmpresa.length,
+        concluidos: projetosDaEmpresa.filter(p => String(p.statusContratacao || '').toLowerCase() === 'concluido').length,
+        historico: projetosDaEmpresa
+      };
+      definirTexto('companyFactProjects', `${stats.publicados} publicado${stats.publicados === 1 ? '' : 's'} · ${stats.concluidos} concluído${stats.concluidos === 1 ? '' : 's'}`, '0 publicados');
+
+      const avalsEmp = Array.isArray(usuario.avaliacoes) ? usuario.avaliacoes : [];
+      const factRating = document.getElementById('companyFactRating');
+      if (factRating) {
+        if (avalsEmp.length > 0) {
+          const mediaEmp = (avalsEmp.reduce((acc, a) => acc + (Number(a.estrelas) || 5), 0) / avalsEmp.length).toFixed(1);
+          factRating.innerHTML = `<i class="fa-solid fa-star" style="color: #f59e0b;"></i> ${mediaEmp} (${avalsEmp.length})`;
+        } else {
+          factRating.textContent = 'Sem avaliações';
+        }
+      }
+
+      const histSection = document.getElementById('companyProjectsHistorySection');
+      if (histSection) {
+        const hist = Array.isArray(stats.historico) && stats.historico.length ? stats.historico : projetosDaEmpresa;
+        if (!hist.length) {
+          histSection.innerHTML = '<div class="empty-state-clean"><p class="empty-state-text">Nenhum projeto publicado por esta empresa ainda.</p></div>';
+        } else {
+          histSection.innerHTML = `<div style="display: flex; flex-direction: column; gap: 10px;">
+            ${hist.slice(0, 6).map(p => {
+              const st = String(p.statusContratacao || 'aberto').toLowerCase();
+              const stBadge = st === 'concluido'
+                ? '<span class="project-status-pill status-concluido" style="margin:0;"><i class="fa-solid fa-circle-check"></i> Projeto concluído</span>'
+                : (st === 'em_andamento'
+                  ? '<span class="project-status-pill status-andamento" style="margin:0;"><i class="fa-solid fa-spinner"></i> Em andamento</span>'
+                  : '<span class="project-status-pill" style="margin:0; background: var(--primary-light); color: var(--primary-color);">Aberto</span>');
+              const podeClicar = st !== 'concluido' || isMeuProprioPerfil;
+              return `
+                <div class="company-history-item">
+                  <div>
+                    <strong style="color: var(--text-heading); font-size: 14.5px; display: block;">${escapeHtml(p.titulo)}</strong>
+                    <span style="font-size: 12.5px; color: var(--text-muted);">${escapeHtml(p.categoria || 'Projeto')} · R$ ${escapeHtml(p.orcamento || '0,00')}</span>
+                  </div>
+                  <div style="display: flex; align-items: center; gap: 10px;">
+                    ${stBadge}
+                    ${podeClicar ? `<a href="detalhes-projeto.html?id=${encodeURIComponent(p.id)}" class="settings-button settings-button-secondary" style="padding: 6px 10px; font-size: 12px; text-decoration: none;">Ver</a>` : ''}
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>`;
+        }
+      }
+
+      renderizarAvaliacoesEmContainer(document.getElementById('companyReviewsSection'), avalsEmp, 'Ainda não há avaliações de freelancers para esta empresa.');
 
       const possuiSite = configurarLinkEmpresa('companyWebsiteLink', usuario.site);
       const possuiRedeSocial = configurarLinkEmpresa('companySocialLink', usuario.redeSocial);
@@ -1019,13 +1306,19 @@
       const elemAval = document.getElementById('dispAvaliacao');
       if (elemAval) {
         if (Array.isArray(usuario.avaliacoes) && usuario.avaliacoes.length > 0) {
-          elemAval.innerHTML = `<i class="fa-solid fa-star" style="color: #f59e0b; margin-right: 4px;"></i> 5.0 (${usuario.avaliacoes.length})`;
+          const media = (usuario.avaliacoes.reduce((acc, a) => acc + (Number(a.estrelas) || 5), 0) / usuario.avaliacoes.length).toFixed(1);
+          elemAval.innerHTML = `<i class="fa-solid fa-star" style="color: #f59e0b; margin-right: 4px;"></i> ${media} (${usuario.avaliacoes.length})`;
         } else {
           elemAval.textContent = 'Sem avaliações';
         }
       }
 
-      if (perfilEmpresa) renderizarPerfilEmpresa(usuario);
+      const bankingCard = document.getElementById('freelancerBankingCard');
+      if (bankingCard) {
+        bankingCard.style.display = (!perfilEmpresa && isMeuProprioPerfil) ? 'block' : 'none';
+      }
+
+      if (perfilEmpresa) renderizarPerfilEmpresa(usuario, isMeuProprioPerfil);
 
       // 9. Sobre Mim
       const elemBio = document.getElementById('bioSection');
@@ -1257,15 +1550,14 @@
       `;
     }
 
-    function renderizarAvaliacoes(avaliacoes) {
-      const container = document.getElementById('reviewsSection');
+    function renderizarAvaliacoesEmContainer(container, avaliacoes, mensagemVazia) {
       if (!container) return;
 
       if (!Array.isArray(avaliacoes) || avaliacoes.length === 0) {
         container.innerHTML = `
           <div class="empty-state-clean">
             <i class="fa-regular fa-star empty-state-icon"></i>
-            <p class="empty-state-text">Ainda não há avaliações registradas para este perfil. Conclua projetos com clientes para receber depoimentos e notas.</p>
+            <p class="empty-state-text">${escapeHtml(mensagemVazia || 'Ainda não há avaliações registradas para este perfil. Conclua projetos com clientes para receber depoimentos e notas.')}</p>
           </div>
         `;
         return;
@@ -1273,25 +1565,38 @@
 
       container.innerHTML = `
         <div class="reviews-clean-list">
-          ${avaliacoes.map(av => `
-            <div class="review-item-card">
-              <div class="review-header">
-                <div class="reviewer-info">
-                  <div class="reviewer-avatar">${escapeHtml(av.autor ? av.autor.substring(0, 2).toUpperCase() : 'CL')}</div>
-                  <div>
-                    <div class="reviewer-name">${escapeHtml(av.autor || 'Cliente')}</div>
-                    <div class="reviewer-company">${escapeHtml(av.projeto || 'Projeto Concluído')}</div>
+          ${avaliacoes.map(av => {
+            const nota = Math.max(1, Math.min(5, Number(av.estrelas) || 5));
+            const estrelasHtml = '<i class="fa-solid fa-star"></i>'.repeat(nota) + '<i class="fa-regular fa-star" style="opacity:0.35;"></i>'.repeat(5 - nota);
+            const tagsHtml = Array.isArray(av.tags) && av.tags.length
+              ? `<div class="skills-pills-list" style="margin-top: 10px;">${av.tags.map(t => `<span class="skill-pill" style="font-size: 11px; padding: 3px 9px;">${escapeHtml(t)}</span>`).join('')}</div>`
+              : '';
+            return `
+              <div class="review-item-card">
+                <div class="review-header">
+                  <div class="reviewer-info">
+                    <div class="reviewer-avatar">${escapeHtml(av.autor ? av.autor.substring(0, 2).toUpperCase() : 'CL')}</div>
+                    <div>
+                      <div class="reviewer-name">${escapeHtml(av.autor || 'Cliente')}</div>
+                      <div class="reviewer-company">${escapeHtml(av.projeto || 'Projeto Concluído')}${av.data ? ` · ${escapeHtml(av.data)}` : ''}</div>
+                    </div>
+                  </div>
+                  <div class="review-stars" title="Nota ${nota}.0 de 5">
+                    ${estrelasHtml}
+                    <span style="margin-left: 6px; font-weight: 700; color: var(--text-heading); font-size: 12.5px;">${nota}.0</span>
                   </div>
                 </div>
-                <div class="review-stars">
-                  ${'<i class="fa-solid fa-star"></i>'.repeat(av.estrelas || 5)}
-                </div>
+                <p class="review-text">"${escapeHtml(av.comentario || '')}"</p>
+                ${tagsHtml}
               </div>
-              <p class="review-text">"${escapeHtml(av.comentario || '')}"</p>
-            </div>
-          `).join('')}
+            `;
+          }).join('')}
         </div>
       `;
+    }
+
+    function renderizarAvaliacoes(avaliacoes) {
+      renderizarAvaliacoesEmContainer(document.getElementById('reviewsSection'), avaliacoes);
     }
 
     function preencherCamposModal(usuario) {
@@ -1322,8 +1627,12 @@
       setVal('editCompanyRepresentativeRole', usuario.cargoResponsavel || '');
       setVal('editCompanyWebsite', usuario.site || '');
       setVal('editCompanySocial', usuario.redeSocial || '');
+      setVal('editCompanyFounding', usuario.dataFundacao || '');
+      setVal('editCompanyPhone', usuario.telefoneComercial || usuario.telefone || '');
+      setVal('editCompanyWorkModel', usuario.modeloTrabalho || '');
       setVal('editCompanyAbout', usuario.sobreEmpresa || usuario.bio || '');
       setVal('editCompanyServices', usuario.servicosContratados || '');
+      setVal('editCompanyCulture', usuario.diferenciais || '');
 
       definirTexto('editModalTitle', perfilEmpresa ? 'Editar Perfil da Empresa' : 'Editar Meu Perfil', '');
       definirTexto('editModalDescription', perfilEmpresa
@@ -1335,8 +1644,8 @@
         ? 'O nome da empresa e a localização aparecem no cabeçalho do perfil.'
         : 'Seu nome e especialidade aparecem em destaque nas buscas de freelancers, cards de projetos e propostas no FreeLink.', '');
 
-      const selTipo = document.getElementById('editTipo');
-      if (selTipo) selTipo.value = usuario.tipo || 'freelancer';
+      const selTipo = document.getElementById('editTipoDisplay');
+      if (selTipo) selTipo.value = perfilEmpresa ? 'Empresa Contratante' : 'Freelancer (Presto serviços)';
 
       // Carrega fotos existentes no preview do modal
       const avatarWrap = document.getElementById('avatarPreviewWrapper');
@@ -1792,16 +2101,20 @@
                 cargoResponsavel: document.getElementById('editCompanyRepresentativeRole').value.trim(),
                 site: document.getElementById('editCompanyWebsite').value.trim(),
                 redeSocial: document.getElementById('editCompanySocial').value.trim(),
+                dataFundacao: document.getElementById('editCompanyFounding').value.trim(),
+                telefoneComercial: document.getElementById('editCompanyPhone').value.trim(),
+                modeloTrabalho: document.getElementById('editCompanyWorkModel').value.trim(),
                 sobreEmpresa: sobreEmpresa,
                 bio: sobreEmpresa,
                 servicosContratados: document.getElementById('editCompanyServices').value.trim(),
+                diferenciais: document.getElementById('editCompanyCulture').value.trim(),
                 especialidade: setor ? `Empresa · ${setor}` : 'Empresa contratante'
               };
             } else {
               dadosAtualizados = {
                 nome: document.getElementById('editName').value.trim(),
                 especialidade: document.getElementById('editSpecialty').value.trim(),
-                tipo: document.getElementById('editTipo') ? document.getElementById('editTipo').value : 'freelancer',
+                tipo: 'freelancer',
                 localizacao: document.getElementById('editLocation').value.trim(),
                 taxaHoraria: document.getElementById('editHourlyRate').value.trim(),
                 disponibilidade: document.getElementById('editAvailability').value.trim(),

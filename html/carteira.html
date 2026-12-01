@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FreeLink | Carteira Digital da Empresa</title>
+  <link rel="stylesheet" href="../css/Style.css?v=12">
+  <link rel="stylesheet" href="../css/login.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+</head>
+<body>
+
+  <header class="navbar">
+    <div class="logo">
+      <a href="index.html"><img src="../img/imagem.png" alt="FreeLink" class="brand-logo"></a>
+      <button class="nav-toggle" aria-label="Abrir menu"><i class="fa-solid fa-bars"></i></button>
+    </div>
+    <nav class="nav-links">
+      <a href="index.html">Início</a>
+      <a href="postar-trabalho.html" data-company-only>Postar Projeto</a>
+      <a href="carteira.html" class="active" data-company-only>Carteira</a>
+      <a href="suporte.html">Suporte</a>
+      <a href="perfil.html">Meu Perfil</a>
+      <a href="configuracoes.html">Configurações</a>
+    </nav>
+    <div class="auth-buttons" id="auth-buttons-container">
+      <a href="login.html" class="btn-login">Entrar</a>
+      <a href="registro.html" class="btn-register">Cadastrar</a>
+    </div>
+  </header>
+
+  <main class="container" style="max-width: 1120px;">
+    <section class="settings-page-header" style="margin-bottom: 24px;">
+      <div>
+        <span class="settings-eyebrow">Intermediação Financeira</span>
+        <h1><i class="fa-solid fa-wallet" style="color: var(--primary-color);"></i> Carteira Digital da Empresa</h1>
+        <p>Adicione saldo para publicar projetos e contratar freelancers com pagamentos intermediados pelo FreeLink.</p>
+        <p style="font-size:12.5px;color:var(--text-muted);">O saldo só será creditado após confirmação do provedor de pagamento. Não informe dados de cartão diretamente nesta página.</p>
+      </div>
+      <a href="postar-trabalho.html" class="settings-button settings-button-primary" style="text-decoration: none;">
+        <i class="fa-solid fa-plus-circle"></i> Publicar Novo Projeto
+      </a>
+    </section>
+
+    <div class="wallet-summary-grid">
+      <div class="wallet-stat-card">
+        <div class="stat-title"><i class="fa-solid fa-circle-check" style="color: var(--primary-color);"></i> Saldo Disponível</div>
+        <div class="stat-amount highlight" id="wallet-saldo-disponivel">R$ 0,00</div>
+        <small style="color: var(--text-muted); font-size: 12px;">Disponível para publicar novos projetos</small>
+      </div>
+      <div class="wallet-stat-card">
+        <div class="stat-title"><i class="fa-solid fa-shield-halved" style="color: var(--blue-color);"></i> Saldo Reservado</div>
+        <div class="stat-amount" id="wallet-saldo-retido">R$ 0,00</div>
+        <small style="color: var(--text-muted); font-size: 12px;">Garantido para projetos em andamento</small>
+      </div>
+      <div class="wallet-stat-card">
+        <div class="stat-title"><i class="fa-solid fa-percent" style="color: #f59e0b;"></i> Taxas FreeLink (20%)</div>
+        <div class="stat-amount" id="wallet-total-taxas">R$ 0,00</div>
+        <small style="color: var(--text-muted); font-size: 12px;">Receita de intermediação e proteção</small>
+      </div>
+    </div>
+
+    <div class="wallet-main-grid">
+      <!-- Formulário de Aporte -->
+      <section class="card-section">
+        <h2 class="section-title"><i class="fa-solid fa-circle-plus"></i> Adicionar Saldo na Carteira</h2>
+        <p style="font-size: 13.5px; color: var(--text-muted); margin-bottom: 16px;">
+          Informe o valor base destinado aos seus projetos. A plataforma cobra uma <strong>taxa de intermediação de 20%</strong> sobre o aporte para processamento de pagamentos, suporte e mediação.
+        </p>
+
+        <form id="form-wallet-deposito" class="login-form">
+          <label class="input-group">
+            <span>Valor Base para Projetos (R$) *</span>
+            <div class="input-wrapper">
+              <i class="fa-solid fa-dollar-sign"></i>
+              <input type="text" id="wallet-valor-base" placeholder="Ex: 1.000,00" required>
+            </div>
+          </label>
+
+          <div class="wallet-fee-breakdown" id="wallet-fee-preview">
+            <div class="wallet-fee-row">
+              <span>Valor base creditado na carteira (repasse):</span>
+              <strong id="calc-valor-base">R$ 0,00</strong>
+            </div>
+            <div class="wallet-fee-row">
+              <span>Taxa da plataforma FreeLink (20%):</span>
+              <strong id="calc-taxa-freelink" style="color: #d97706;">R$ 0,00</strong>
+            </div>
+            <div class="wallet-fee-row total">
+              <span>Total a pagar:</span>
+              <span id="calc-valor-total" style="color: var(--primary-color);">R$ 0,00</span>
+            </div>
+          </div>
+
+          <div class="input-group">
+            <span>Escolha o Meio de Pagamento *</span>
+            <div class="payment-methods-grid" id="payment-methods-selector">
+              <button type="button" class="payment-method-card selected" data-method="PIX">
+                <i class="fa-brands fa-pix"></i>
+                <span>Pix</span>
+              </button>
+              <button type="button" class="payment-method-card" data-method="CARTAO_CREDITO">
+                <i class="fa-regular fa-credit-card"></i>
+                <span>Cartão de Crédito</span>
+              </button>
+              <button type="button" class="payment-method-card" data-method="BOLETO">
+                <i class="fa-solid fa-barcode"></i>
+                <span>Boleto</span>
+              </button>
+            </div>
+            <input type="hidden" id="wallet-meio-pagamento" value="PIX">
+          </div>
+
+          <div id="wallet-card-fields" class="wallet-sandbox-box" style="display:none;margin-bottom:14px;">
+            Cartão disponível apenas como simulação neste ambiente. Nenhum dado de cartão é solicitado.
+          </div>
+
+          <button type="submit" class="login-btn" id="btn-gerar-aporte">
+            <i class="fa-solid fa-shield-halved"></i> Gerar Pagamento &amp; Adicionar Saldo
+          </button>
+        </form>
+
+        <div id="wallet-pending-box" class="wallet-sandbox-box" style="display: none;"></div>
+      </section>
+
+      <!-- Extrato de Movimentações -->
+      <section class="card-section">
+        <h2 class="section-title"><i class="fa-solid fa-receipt"></i> Extrato e Rastreabilidade</h2>
+        <p style="font-size: 13px; color: var(--text-muted); margin-bottom: 14px;">
+          Registro completo de aportes, taxas de 20% destinadas ao FreeLink, retenções em projetos e liberações após entrega ou prazo de 7 dias.
+        </p>
+        <div id="wallet-tx-container" class="wallet-tx-list">
+          <p style="color: var(--text-muted); font-size: 13.5px;">Carregando extrato...</p>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script src="../js/chat-moderacao.js?v=1"></script>
+  <script src="../js/main.js?v=20"></script>
+  <script src="../js/carteira-suporte.js?v=1"></script>
+</body>
+</html>

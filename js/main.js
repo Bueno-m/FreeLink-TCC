@@ -390,34 +390,29 @@ async function salvarProjetoNoServidor(projeto) {
 
 async function sincronizarProjetosComServidor() {
   try {
-    const res = await fetch('/api/projetos');
+    const token = localStorage.getItem('freelink_token');
+    const headers = token ? { 'Authorization': 'Bearer ' + token } : {};
+    const res = await fetch('/api/projetos', { headers });
     if (!res.ok) return;
     const data = await res.json();
     let lista = Array.isArray(data.projetos) ? data.projetos : [];
     if (lista.length === 0) {
-      await fetch('/api/projetos/seed', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ projetos: PROJETOS_SEED })
-      });
       lista = PROJETOS_SEED;
     }
-    if (lista.length > 0) {
-      localStorage.setItem(STORAGE_KEYS.PROJECTS, JSON.stringify(lista));
-      localStorage.removeItem(STORAGE_KEYS.LEGACY_PROJECTS);
-      if (document.getElementById('vitrine-projetos-grid') && !isAuthenticated()) {
-        renderizarVitrineProjetos();
-      }
-      if (document.getElementById('jobs-container') && isAuthenticated()) {
-        const inputBusca = document.getElementById('search-input');
-        const selCat = document.getElementById('search-category');
-        const tabMeus = document.getElementById('tab-meus-projetos');
-        const apenasMeus = Boolean(tabMeus && tabMeus.classList.contains('active'));
-        renderizarTrabalhos(inputBusca ? inputBusca.value.trim() : '', selCat ? selCat.value : '', apenasMeus);
-      }
-      if (document.getElementById('detalhe-conteudo')) {
-        carregarDetalhesProjeto();
-      }
+    localStorage.setItem(STORAGE_KEYS.PROJECTS, JSON.stringify(lista));
+    localStorage.removeItem(STORAGE_KEYS.LEGACY_PROJECTS);
+    if (document.getElementById('vitrine-projetos-grid') && !isAuthenticated()) {
+      renderizarVitrineProjetos();
+    }
+    if (document.getElementById('jobs-container') && isAuthenticated()) {
+      const inputBusca = document.getElementById('search-input');
+      const selCat = document.getElementById('search-category');
+      const tabMeus = document.getElementById('tab-meus-projetos');
+      const apenasMeus = Boolean(tabMeus && tabMeus.classList.contains('active'));
+      renderizarTrabalhos(inputBusca ? inputBusca.value.trim() : '', selCat ? selCat.value : '', apenasMeus);
+    }
+    if (document.getElementById('detalhe-conteudo')) {
+      carregarDetalhesProjeto();
     }
   } catch (e) {}
 }
@@ -673,6 +668,16 @@ async function sincronizarSessaoComServidor() {
   } catch (e) {}
 }
 
+function ehContaEmpresa(usuario) {
+  if (!usuario || typeof usuario !== 'object') return false;
+  const tipo = String(usuario.tipo || usuario.tipo_usuario || '').trim().toLowerCase();
+  return tipo === 'contratante' || tipo === 'cliente' || tipo === 'empresa';
+}
+
+function ehContaFreelancer(usuario) {
+  return Boolean(usuario && typeof usuario === 'object' && !ehContaEmpresa(usuario));
+}
+
 /**
  * Realiza o logout do usuário e redireciona para a página inicial
  */
@@ -698,12 +703,15 @@ function logout() {
  */
 function verificarProtecaoRotas() {
   const autenticado = isAuthenticated();
+  const usuario = getCurrentUser();
   const path = window.location.pathname.toLowerCase();
 
-  const rotasPrivadas = ['postar-trabalho.html', 'perfil.html'];
+  const rotasPrivadas = ['postar-trabalho.html', 'perfil.html', 'carteira.html', 'suporte.html'];
+  const rotasSomenteEmpresa = ['postar-trabalho.html', 'carteira.html'];
   const rotasAuth = ['login.html', 'registro.html'];
 
   const emRotaPrivada = rotasPrivadas.some(rota => path.includes(rota));
+  const emRotaEmpresa = rotasSomenteEmpresa.some(rota => path.includes(rota));
   const emRotaAuth = rotasAuth.some(rota => path.includes(rota));
 
   const isSubfolder = window.location.pathname.includes('/html/') || 
@@ -714,6 +722,13 @@ function verificarProtecaoRotas() {
     setFlashMessage('Acesso restrito: Faça login para acessar esta página.', 'info');
     const loginTarget = isSubfolder ? 'login.html' : 'html/login.html';
     window.location.replace(loginTarget);
+    return;
+  }
+
+  if (emRotaEmpresa && autenticado && !ehContaEmpresa(usuario)) {
+    setFlashMessage('Acesso exclusivo para contas de empresa.', 'error');
+    const homeTarget = isSubfolder ? 'index.html' : 'html/index.html';
+    window.location.replace(homeTarget);
     return;
   }
 
@@ -895,6 +910,8 @@ function atualizarNavbarAutenticacao() {
   const navLinks = document.querySelector('.nav-links');
   const autenticado = isAuthenticated();
   const usuario = getCurrentUser();
+  const empresa = autenticado && ehContaEmpresa(usuario);
+  const freelancer = autenticado && !empresa;
 
   const isSubfolder = window.location.pathname.includes('/html/') || 
                       window.location.pathname.includes('\\html\\') ||
@@ -909,15 +926,39 @@ function atualizarNavbarAutenticacao() {
         <a href="#projetos-destaque">Vagas em Aberto</a>
         <a href="configuracoes.html">Configurações</a>
       `;
+    } else if (empresa) {
+      navLinks.innerHTML = `
+        <a href="index.html" class="active">Início</a>
+        <a href="${prefix}postar-trabalho.html" data-company-only>Postar Projeto</a>
+        <a href="${prefix}carteira.html" data-company-only>Carteira</a>
+        <a href="${prefix}suporte.html">Suporte</a>
+        <a href="${prefix}perfil.html">Meu Perfil</a>
+        <a href="${prefix}configuracoes.html">Configurações</a>
+      `;
     } else {
       navLinks.innerHTML = `
         <a href="index.html" class="active">Início</a>
-        <a href="${prefix}postar-trabalho.html">Postar Projeto</a>
+        <a href="${prefix}suporte.html">Suporte</a>
         <a href="${prefix}perfil.html">Meu Perfil</a>
         <a href="${prefix}configuracoes.html">Configurações</a>
       `;
     }
   }
+
+  // Oculta/exibe elementos exclusivos de empresa (ex.: Postar Projeto e Carteira) e de freelancer
+  document.querySelectorAll('[data-company-only], a[href*="postar-trabalho.html"], a[href*="carteira.html"]').forEach(el => {
+    if (empresa) {
+      el.style.display = el.dataset.origDisplay || '';
+    } else {
+      if (!el.dataset.origDisplay && el.style.display && el.style.display !== 'none') {
+        el.dataset.origDisplay = el.style.display;
+      }
+      el.style.display = 'none';
+    }
+  });
+  document.querySelectorAll('[data-freelancer-only]').forEach(el => {
+    el.style.display = freelancer ? '' : 'none';
+  });
 
   if (containerAuth) {
     if (autenticado && usuario) {
@@ -1101,7 +1142,9 @@ function renderizarVitrineProjetos() {
   const container = document.getElementById('vitrine-projetos-grid');
   if (!container) return;
 
-  const projetos = obterProjetos().slice(0, 4);
+  const projetos = obterProjetos()
+    .filter(p => String(p.statusContratacao || 'aberto').toLowerCase() === 'aberto' && !p.propostaAceitaId)
+    .slice(0, 4);
 
   container.innerHTML = projetos.map(p => {
     const skills = Array.isArray(p.habilidades) ? p.habilidades : (p.habilidades ? p.habilidades.split(',') : []);
@@ -1141,6 +1184,28 @@ window.tratarCliquePropostaVisitante = function(idProjeto) {
   }, 1200);
 };
 
+function projetoPertenceAoUsuarioOuParticipa(trabalho, usuarioLogado) {
+  if (!trabalho || !usuarioLogado) return false;
+  if (projetoPertenceAoUsuario(trabalho, usuarioLogado)) return true;
+  const emailUser = String(usuarioLogado.email || '').trim().toLowerCase();
+  const nomeUser = String(usuarioLogado.nome || '').trim().toLowerCase();
+  if (ehContaEmpresa(usuarioLogado)) {
+    const emailProj = String(trabalho.criadorEmail || '').trim().toLowerCase();
+    if (emailProj && emailUser && emailProj === emailUser) return true;
+    return !trabalho.criadorId && trabalho.empresa && nomeUser && trabalho.empresa.trim().toLowerCase() === nomeUser;
+  }
+  const idUserNorm = String(usuarioLogado.dbId || usuarioLogado.id || '').replace(/^(db_|google_)/i, '');
+  const idFreeNorm = String(trabalho.freelancerContratadoId || '').replace(/^(db_|google_)/i, '');
+  if (idUserNorm && idFreeNorm && idUserNorm === idFreeNorm) return true;
+  if (emailUser && trabalho.freelancerContratadoEmail && trabalho.freelancerContratadoEmail.toLowerCase() === emailUser) return true;
+  const props = Array.isArray(trabalho.listaPropostas) ? trabalho.listaPropostas : [];
+  return props.some(p => {
+    const pId = String(p.usuarioId || '').replace(/^(db_|google_)/i, '');
+    const pEmail = String(p.usuarioEmail || '').trim().toLowerCase();
+    return (idUserNorm && pId && pId === idUserNorm) || (emailUser && pEmail && pEmail === emailUser);
+  });
+}
+
 /**
  * Renderiza a lista de trabalhos no Feed Autenticado
  */
@@ -1164,7 +1229,10 @@ function renderizarTrabalhos(termoBusca = '', categoriaFiltro = '', apenasMeusPr
       `;
       return;
     }
-    lista = lista.filter(t => t.empresa === usuarioLogado.nome);
+    lista = lista.filter(t => projetoPertenceAoUsuarioOuParticipa(t, usuarioLogado));
+  } else {
+    // Projetos concluídos não aparecem mais na listagem pública/vitrine para freelancers
+    lista = lista.filter(t => String(t.statusContratacao || 'aberto').toLowerCase() !== 'concluido');
   }
 
   const trabalhosFiltrados = lista.filter(trabalho => {
@@ -1181,7 +1249,7 @@ function renderizarTrabalhos(termoBusca = '', categoriaFiltro = '', apenasMeusPr
 
   const badgeMeusProjetos = document.getElementById('contagem-meus-projetos');
   if (badgeMeusProjetos && usuarioLogado) {
-    const totalMeus = todosTrabalhos.filter(t => t.empresa === usuarioLogado.nome).length;
+    const totalMeus = todosTrabalhos.filter(t => projetoPertenceAoUsuarioOuParticipa(t, usuarioLogado)).length;
     badgeMeusProjetos.textContent = totalMeus;
   }
 
@@ -1190,7 +1258,7 @@ function renderizarTrabalhos(termoBusca = '', categoriaFiltro = '', apenasMeusPr
       <div style="grid-column: 1 / -1; text-align: center; padding: 40px 20px; background: var(--bg-input); border-radius: 12px; border: 1px dashed var(--border-color);">
         <i class="fa-solid fa-folder-open" style="font-size: 36px; color: var(--text-muted); margin-bottom: 12px;"></i>
         <h3 style="color: var(--text-heading); margin-bottom: 6px;">Nenhum projeto encontrado</h3>
-        <p style="color: var(--text-muted); font-size: 14px;">${apenasMeusProjetos ? 'Você ainda não publicou nenhum projeto.' : 'Tente buscar com outros termos ou publique um novo projeto!'}</p>
+        <p style="color: var(--text-muted); font-size: 14px;">${apenasMeusProjetos ? 'Você ainda não possui projetos vinculados à sua conta.' : 'Tente buscar com outros termos ou explore outras categorias!'}</p>
       </div>
     `;
     return;
@@ -1199,15 +1267,31 @@ function renderizarTrabalhos(termoBusca = '', categoriaFiltro = '', apenasMeusPr
   container.innerHTML = trabalhosFiltrados.map(trabalho => {
     const skills = Array.isArray(trabalho.habilidades) ? trabalho.habilidades : (trabalho.habilidades ? trabalho.habilidades.split(',') : []);
     const skillsHtml = skills.slice(0, 3).map(s => `<span class="skill-tag">${escapeHtml(s.trim())}</span>`).join('');
-    const mostrarExcluir = apenasMeusProjetos && projetoPertenceAoUsuario(trabalho, usuarioLogado);
+    const statusProj = String(trabalho.statusContratacao || 'aberto').toLowerCase();
+    const entregaSt = String((trabalho.custodia && trabalho.custodia.status) || trabalho.entregaStatus || '').toUpperCase();
+    const mostrarExcluir = apenasMeusProjetos && projetoPertenceAoUsuario(trabalho, usuarioLogado) && statusProj === 'aberto';
     const urlPerfilPublicador = obterUrlPerfilPublicador(trabalho, usuariosPublicadores);
     const nomePublicador = trabalho.empresa || 'Cliente FreeLink';
     const publicadorHtml = urlPerfilPublicador
       ? `<a class="project-publisher-link" data-owner-profile-link href="${escapeHtml(urlPerfilPublicador)}" title="Ver perfil de ${escapeHtml(nomePublicador)}" aria-label="Ver perfil de ${escapeHtml(nomePublicador)}">${escapeHtml(nomePublicador)} <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i></a>`
       : escapeHtml(nomePublicador);
 
+    let badgeStatusHtml = '';
+    if (statusProj === 'concluido') {
+      badgeStatusHtml = `<span class="project-status-pill status-concluido"><i class="fa-solid fa-circle-check"></i> Projeto concluído</span>`;
+    } else if (entregaSt === 'EM_DISPUTA') {
+      badgeStatusHtml = `<span class="project-status-pill status-disputa"><i class="fa-solid fa-triangle-exclamation"></i> Em mediação no suporte</span>`;
+    } else if (entregaSt === 'REPASSE_PENDENTE') {
+      badgeStatusHtml = `<span class="project-status-pill status-andamento"><i class="fa-solid fa-arrow-right-arrow-left"></i> Repasse Pix em processamento</span>`;
+    } else if (entregaSt === 'REPASSE_FALHOU') {
+      badgeStatusHtml = `<span class="project-status-pill status-disputa"><i class="fa-solid fa-triangle-exclamation"></i> Repasse em revisão</span>`;
+    } else if (statusProj === 'em_andamento') {
+      badgeStatusHtml = `<span class="project-status-pill status-andamento"><i class="fa-solid fa-hourglass-half"></i> ${entregaSt === 'ENTREGUE' ? 'Entregue · Aguardando aprovação' : 'Em andamento · Propostas encerradas'}</span>`;
+    }
+
     return `
       <div class="job-card" onclick="redirecionarParaDetalhes('${escapeHtml(trabalho.id)}')" style="cursor: pointer;" title="Clique para ver os detalhes do projeto">
+        ${badgeStatusHtml}
         <h3>${escapeHtml(trabalho.titulo)}</h3>
         <p class="company"><i class="fa-regular fa-building" style="color: var(--primary-color); margin-right: 5px;"></i>${publicadorHtml}</p>
         <p class="location"><i class="fa-solid fa-location-dot" style="color: var(--primary-color); margin-right: 4px;"></i>${escapeHtml(trabalho.localizacao || 'Remoto')}</p>
@@ -1832,15 +1916,251 @@ function exibirAlertaFormulario(container, mensagem) {
 }
 
 // ====================================================================
-// 9. PUBLICAÇÃO DE PROJETOS (postar-trabalho.html)
+// 9. CARTEIRA, TAXA 20% E PUBLICAÇÃO DE PROJETOS (postar-trabalho.html)
 // ====================================================================
+
+function lerNumeroMoeda(valor) {
+  if (typeof valor === 'number') return Number.isFinite(valor) ? valor : 0;
+  const limpo = String(valor || '').replace(/[^\d,.-]/g, '');
+  if (!limpo) return 0;
+  const normalizado = limpo.includes(',') ? limpo.replace(/\./g, '').replace(',', '.') : limpo;
+  const num = Number(normalizado);
+  return Number.isFinite(num) ? num : 0;
+}
+
+function formatarMoedaBRL(valor) {
+  const num = Number(valor || 0);
+  return (Number.isFinite(num) ? num : 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+}
+
+function calcularResumoTaxa20(valorBase) {
+  const base = Math.round((Number(valorBase || 0) + Number.EPSILON) * 100) / 100;
+  if (!Number.isFinite(base) || base <= 0) {
+    return { valorBase: 0, taxaPlataforma: 0, valorTotal: 0 };
+  }
+  const taxaPlataforma = Math.round((base * 0.2 + Number.EPSILON) * 100) / 100;
+  const valorTotal = Math.round((base + taxaPlataforma + Number.EPSILON) * 100) / 100;
+  return { valorBase: base, taxaPlataforma, valorTotal };
+}
+
+window.abrirModalDepositoCarteira = function(valorBaseInicial = '', aoConcluir = null) {
+  const token = localStorage.getItem('freelink_token');
+  if (!token) {
+    showToast('Faça login novamente para acessar sua carteira.', 'error');
+    return;
+  }
+
+  let modal = document.getElementById('modal-deposito-carteira');
+  if (modal) modal.remove();
+
+  modal = document.createElement('div');
+  modal.id = 'modal-deposito-carteira';
+  modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.65);backdrop-filter:blur(5px);z-index:100000;display:flex;align-items:center;justify-content:center;padding:18px;overflow-y:auto;';
+  modal.innerHTML = `
+    <div class="login-card" style="max-width:540px;width:100%;position:relative;max-height:92vh;overflow-y:auto;">
+      <button type="button" id="btn-fechar-modal-deposito" style="position:absolute;top:16px;right:16px;background:transparent;border:none;font-size:20px;cursor:pointer;color:var(--text-muted);" title="Fechar">&times;</button>
+      <div class="login-header" style="margin-bottom:14px;">
+        <h2 style="font-size:20px;color:var(--text-heading);"><i class="fa-solid fa-wallet" style="color:var(--primary-color);"></i> Adicionar Saldo na Carteira</h2>
+        <p style="font-size:13px;color:var(--text-muted);">Escolha o meio de pagamento. Uma taxa de 20% é aplicada para intermediação e suporte FreeLink.</p>
+      </div>
+      <form id="form-modal-deposito" class="login-form">
+        <label class="input-group">
+          <span>Valor Base para Projetos (R$) *</span>
+          <div class="input-wrapper">
+            <i class="fa-solid fa-dollar-sign"></i>
+            <input type="text" id="modal-dep-valor" placeholder="Ex: 1.000,00" required>
+          </div>
+        </label>
+        <div class="wallet-fee-breakdown">
+          <div class="wallet-fee-row"><span>Valor base creditado na carteira:</span><strong id="modal-dep-base">R$ 0,00</strong></div>
+          <div class="wallet-fee-row"><span>Taxa FreeLink (20%):</span><strong id="modal-dep-taxa" style="color:#d97706;">R$ 0,00</strong></div>
+          <div class="wallet-fee-row total"><span>Total a pagar:</span><span id="modal-dep-total" style="color:var(--primary-color);">R$ 0,00</span></div>
+        </div>
+        <div class="payment-methods-grid" id="modal-dep-metodos">
+          <button type="button" class="payment-method-card selected" data-method="PIX"><i class="fa-brands fa-pix"></i><span>Pix</span></button>
+          <button type="button" class="payment-method-card" data-method="CARTAO_CREDITO"><i class="fa-regular fa-credit-card"></i><span>Cartão</span></button>
+          <button type="button" class="payment-method-card" data-method="BOLETO"><i class="fa-solid fa-barcode"></i><span>Boleto</span></button>
+        </div>
+        <div id="modal-dep-cartao" class="wallet-sandbox-box" style="display:none;margin-bottom:12px;">
+          Cartão disponível apenas como simulação neste ambiente. Nenhum dado de cartão é solicitado.
+        </div>
+        <button type="submit" class="login-btn" id="btn-modal-dep-enviar"><i class="fa-solid fa-shield-halved"></i> Gerar Pagamento</button>
+      </form>
+      <div id="modal-dep-sandbox" class="wallet-sandbox-box" style="display:none;"></div>
+    </div>
+  `;
+  document.body.appendChild(modal);
+
+  let metodoSelecionado = 'PIX';
+  const inputValor = modal.querySelector('#modal-dep-valor');
+  const atualizarCalc = () => {
+    const c = calcularResumoTaxa20(lerNumeroMoeda(inputValor.value));
+    modal.querySelector('#modal-dep-base').textContent = formatarMoedaBRL(c.valorBase);
+    modal.querySelector('#modal-dep-taxa').textContent = formatarMoedaBRL(c.taxaPlataforma);
+    modal.querySelector('#modal-dep-total').textContent = formatarMoedaBRL(c.valorTotal);
+  };
+  if (valorBaseInicial) {
+    const n = lerNumeroMoeda(valorBaseInicial);
+    if (n > 0) inputValor.value = n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  atualizarCalc();
+  inputValor.addEventListener('input', atualizarCalc);
+
+  modal.querySelector('#btn-fechar-modal-deposito').onclick = () => modal.remove();
+  modal.addEventListener('click', (e) => { if (e.target === modal) modal.remove(); });
+
+  modal.querySelectorAll('#modal-dep-metodos .payment-method-card').forEach(btn => {
+    btn.addEventListener('click', () => {
+      modal.querySelectorAll('#modal-dep-metodos .payment-method-card').forEach(b => b.classList.remove('selected'));
+      btn.classList.add('selected');
+      metodoSelecionado = btn.dataset.method;
+      modal.querySelector('#modal-dep-cartao').style.display = metodoSelecionado === 'CARTAO_CREDITO' ? 'block' : 'none';
+    });
+  });
+
+  modal.querySelector('#form-modal-deposito').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const valorNum = lerNumeroMoeda(inputValor.value);
+    if (valorNum <= 0) {
+      showToast('Informe um valor base válido.', 'error');
+      return;
+    }
+    const btnSub = modal.querySelector('#btn-modal-dep-enviar');
+    btnSub.disabled = true;
+    btnSub.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Processando...';
+
+    try {
+      const res = await fetch('/api/carteira/depositos', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+        body: JSON.stringify({ valorBase: valorNum, meioPagamento: metodoSelecionado, dadosCartao: null })
+      });
+      const dados = await res.json();
+      if (!res.ok) {
+        showToast(dados.erro || 'Erro ao gerar pagamento.', 'error');
+        return;
+      }
+
+      if (dados.transacao && dados.transacao.status === 'FALHOU') {
+        showToast('O gateway recusou ou cancelou este pagamento. Nenhum saldo foi creditado.', 'error');
+        return;
+      }
+
+      if (dados.transacao && dados.transacao.status === 'CONCLUIDA') {
+        showToast('Saldo creditado na carteira e taxa de 20% registrada!', 'success');
+        modal.remove();
+        if (typeof aoConcluir === 'function') aoConcluir(dados.carteira);
+        return;
+      }
+
+      const box = modal.querySelector('#modal-dep-sandbox');
+      const det = (dados.transacao && dados.transacao.detalhes) || {};
+      const codigo = det.pixCopiaCola || det.boletoLinhaDigitavel || dados.transacao.referenciaExterna;
+      box.style.display = 'block';
+      box.innerHTML = `
+        <strong style="color:var(--text-heading);font-size:13.5px;">
+          <i class="fa-solid fa-clock" style="color:var(--primary-color);"></i>
+          ${metodoSelecionado === 'PIX' ? 'Pix Copia e Cola gerado:' : 'Linha digitável do Boleto:'}
+        </strong>
+        ${codigo ? `<div class="wallet-code-box">${escapeHtml(codigo)}</div>` : ''}
+        <p style="font-size:12.5px;color:var(--text-muted);">${dados.cobranca && dados.cobranca.sandbox ? 'Modo de demonstração: a confirmação abaixo apenas simula o pagamento.' : 'Aguardando confirmação do provedor de pagamento.'}</p>
+        ${dados.cobranca && dados.cobranca.sandbox ? `<button type="button" id="btn-modal-confirmar-sandbox" class="login-btn" style="padding:10px 14px;font-size:13.5px;">
+          <i class="fa-solid fa-circle-check"></i> Simular Pagamento Confirmado (Sandbox)
+        </button>` : ''}
+      `;
+      const botaoConfirmacao = box.querySelector('#btn-modal-confirmar-sandbox');
+      if (botaoConfirmacao) botaoConfirmacao.addEventListener('click', async () => {
+        const resConf = await fetch(`/api/carteira/depositos/${dados.transacao.id}/confirmar`, {
+          method: 'POST',
+          headers: { 'Authorization': 'Bearer ' + token }
+        });
+        const dConf = await resConf.json();
+        if (!resConf.ok) {
+          showToast(dConf.erro || 'Não foi possível confirmar.', 'error');
+          return;
+        }
+        showToast('Pagamento confirmado! Saldo liberado na carteira.', 'success');
+        modal.remove();
+        if (typeof aoConcluir === 'function') aoConcluir(dConf.carteira);
+      });
+    } catch (err) {
+      showToast('Falha de conexão com o servidor.', 'error');
+    } finally {
+      btnSub.disabled = false;
+      btnSub.innerHTML = '<i class="fa-solid fa-shield-halved"></i> Gerar Pagamento';
+    }
+  });
+};
 
 function configurarFormularioPostagem() {
   const form = document.getElementById('form-postar-trabalho');
   if (!form) return;
 
+  const usuarioLogado = getCurrentUser();
+  if (!ehContaEmpresa(usuarioLogado)) {
+    showToast('Apenas contas de empresa podem publicar projetos.', 'error');
+    window.location.replace('index.html');
+    return;
+  }
+
+  const inputOrc = document.getElementById('orcamento');
+  const elSaldo = document.getElementById('postar-saldo-disponivel');
+  const elBase = document.getElementById('postar-valor-base');
+  const elTaxa = document.getElementById('postar-taxa-freelink');
+  const elTotal = document.getElementById('postar-valor-total');
+  const btnDep = document.getElementById('btn-abrir-deposito-postar');
+
+  let saldoAtual = 0;
+  const atualizarResumoOrcamento = () => {
+    const val = lerNumeroMoeda(inputOrc ? inputOrc.value : 0);
+    const calc = calcularResumoTaxa20(val);
+    if (elBase) elBase.textContent = formatarMoedaBRL(calc.valorBase);
+    if (elTaxa) elTaxa.textContent = formatarMoedaBRL(calc.taxaPlataforma);
+    if (elTotal) elTotal.textContent = formatarMoedaBRL(calc.valorTotal);
+  };
+
+  const carregarSaldoCarteiraPostar = async () => {
+    const token = localStorage.getItem('freelink_token');
+    if (!token || !elSaldo) return;
+    try {
+      const res = await fetch('/api/carteira', { headers: { 'Authorization': 'Bearer ' + token } });
+      if (res.ok) {
+        const d = await res.json();
+        saldoAtual = Number(d.carteira && d.carteira.saldoDisponivel || 0);
+        elSaldo.textContent = formatarMoedaBRL(saldoAtual);
+        elSaldo.style.color = 'var(--primary-color)';
+      } else {
+        elSaldo.textContent = 'R$ 0,00';
+      }
+    } catch (e) {
+      elSaldo.textContent = 'Indisponível';
+    }
+  };
+
+  if (inputOrc) inputOrc.addEventListener('input', atualizarResumoOrcamento);
+  if (btnDep) {
+    btnDep.addEventListener('click', () => {
+      const valOrc = lerNumeroMoeda(inputOrc ? inputOrc.value : 0);
+      const sugerido = valOrc > saldoAtual ? (valOrc - saldoAtual) : (valOrc || 500);
+      abrirModalDepositoCarteira(sugerido, () => carregarSaldoCarteiraPostar());
+    });
+  }
+  atualizarResumoOrcamento();
+  carregarSaldoCarteiraPostar();
+
   form.addEventListener('submit', async function(event) {
     event.preventDefault();
+
+    const userAtual = getCurrentUser();
+    if (!ehContaEmpresa(userAtual)) {
+      showToast('Apenas empresas podem publicar projetos.', 'error');
+      return;
+    }
+    const token = localStorage.getItem('freelink_token');
+    if (!token) {
+      showToast('Sua sessão expirou. Faça login novamente.', 'error');
+      return;
+    }
 
     const titulo = document.getElementById('titulo').value.trim();
     const categoria = document.getElementById('categoria').value.trim();
@@ -1862,40 +2182,67 @@ function configurarFormularioPostagem() {
       return;
     }
 
-    const usuarioLogado = getCurrentUser();
-    const nomeEmpresa = usuarioLogado ? usuarioLogado.nome : "Cliente FreeLink";
+    const valorBase = lerNumeroMoeda(orcamento);
+    if (valorBase <= 0) {
+      showToast('Informe um orçamento válido maior que zero.', 'error');
+      return;
+    }
 
+    const nomeEmpresa = userAtual ? (userAtual.empresa || userAtual.nome) : 'Empresa FreeLink';
     const habilidadesArray = habilidadesStr 
       ? habilidadesStr.split(',').map(s => s.trim()).filter(Boolean)
       : ['Geral', categoria];
 
     const novoProjeto = {
       id: Date.now().toString(),
-      titulo: titulo,
-      categoria: categoria,
+      titulo,
+      categoria,
       empresa: nomeEmpresa,
-      criadorId: usuarioLogado ? usuarioLogado.id : null,
-      criadorEmail: usuarioLogado ? usuarioLogado.email : null,
+      criadorId: userAtual ? userAtual.id : null,
+      criadorEmail: userAtual ? userAtual.email : null,
       statusContratacao: 'aberto',
       freelancerContratado: null,
-      localizacao: localizacao,
-      modalidade: modalidade,
+      localizacao,
+      modalidade,
       orcamento: orcamento.replace(/^R\$\s*/i, '').trim(),
-      prazo: prazo,
+      prazo,
       habilidades: habilidadesArray,
       propostas: 0,
       listaPropostas: [],
-      dataPublicacao: "Publicado recentemente",
-      descricao: descricao
+      dataPublicacao: 'Publicado recentemente',
+      descricao
     };
 
-    const projetos = obterProjetos();
-    projetos.unshift(novoProjeto);
-    salvarProjetos(projetos);
-    await salvarProjetoNoServidor(novoProjeto);
+    try {
+      const res = await fetch('/api/projetos', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+        body: JSON.stringify({ projeto: novoProjeto })
+      });
+      const dados = await res.json().catch(() => ({}));
+      if (res.status === 402 && dados.codigo === 'SALDO_INSUFICIENTE') {
+        showToast(dados.erro || 'Saldo insuficiente na carteira. Adicione saldo para publicar.', 'info');
+        abrirModalDepositoCarteira(dados.valorFaltanteBase || valorBase, () => {
+          carregarSaldoCarteiraPostar();
+          showToast('Saldo creditado! Agora clique em "Publicar Projeto Agora".', 'success');
+        });
+        return;
+      }
+      if (!res.ok) {
+        showToast(dados.erro || 'Não foi possível publicar o projeto.', 'error');
+        return;
+      }
 
-    setFlashMessage('🎉 Projeto publicado com sucesso!', 'success');
-    window.location.href = `detalhes-projeto.html?id=${novoProjeto.id}`;
+      const projetoFinal = dados.projeto || novoProjeto;
+      const projetos = obterProjetos();
+      projetos.unshift(projetoFinal);
+      salvarProjetos(projetos);
+
+      setFlashMessage('🎉 Projeto publicado com sucesso e valor garantido na carteira!', 'success');
+      window.location.href = `detalhes-projeto.html?id=${encodeURIComponent(projetoFinal.id)}`;
+    } catch (e) {
+      showToast('Erro de conexão com o servidor ao publicar projeto.', 'error');
+    }
   });
 }
 
@@ -1903,20 +2250,41 @@ function configurarFormularioPostagem() {
 // 10. DETALHES DO PROJETO & ENVIO DE PROPOSTA (detalhes-projeto.html)
 // ====================================================================
 
-function carregarDetalhesProjeto() {
+async function carregarDetalhesProjeto() {
   const detalheContainer = document.getElementById('detalhe-conteudo');
   if (!detalheContainer) return;
 
   const urlParams = new URLSearchParams(window.location.search);
   let idProjeto = urlParams.get('id');
 
-  const projetos = obterProjetos();
+  let projetos = obterProjetos();
   if (!idProjeto && projetos && projetos.length > 0) {
     const projPadrao = projetos.find(p => String(p.id) === "2") || projetos[0];
     idProjeto = projPadrao ? projPadrao.id : "2";
   }
 
-  const projeto = projetos.find(t => String(t.id) === String(idProjeto));
+  let projeto = projetos.find(t => String(t.id) === String(idProjeto));
+  if (idProjeto) {
+    try {
+      const token = localStorage.getItem('freelink_token');
+      const headers = token ? { 'Authorization': 'Bearer ' + token } : {};
+      const res = await fetch(`/api/projetos/${encodeURIComponent(idProjeto)}`, { headers });
+      if (res.ok) {
+        const d = await res.json();
+        if (d && d.projeto) {
+          projeto = d.projeto;
+          const idx = projetos.findIndex(p => String(p.id) === String(projeto.id));
+          if (idx !== -1) projetos[idx] = projeto;
+          else projetos.unshift(projeto);
+          salvarProjetos(projetos);
+        }
+      } else if (res.status === 403 || res.status === 404) {
+        const err = await res.json().catch(() => ({}));
+        exibirErroProjetoNaoEncontrado(err.erro || 'O projeto solicitado não está disponível.');
+        return;
+      }
+    } catch (e) {}
+  }
 
   if (!projeto) {
     exibirErroProjetoNaoEncontrado("O projeto solicitado não existe ou foi removido.");
@@ -1985,23 +2353,231 @@ function exibirErroProjetoNaoEncontrado(mensagem) {
   `;
 }
 
+function formatarContagemRegressiva7Dias(prazoIso) {
+  if (!prazoIso) return '';
+  const alvo = new Date(prazoIso).getTime();
+  if (!Number.isFinite(alvo)) return '';
+  const diff = alvo - Date.now();
+  if (diff <= 0) return 'Prazo de 7 dias expirado (liberação automática em processamento)';
+  const dias = Math.floor(diff / (24 * 3600 * 1000));
+  const horas = Math.floor((diff % (24 * 3600 * 1000)) / (3600 * 1000));
+  return `${dias}d ${horas}h restantes (até ${new Date(alvo).toLocaleString('pt-BR')})`;
+}
+
+function renderizarPainelCustodiaProjeto(projeto, papel) {
+  const cust = projeto.custodia;
+  const statusContratacao = String(projeto.statusContratacao || 'aberto').toLowerCase();
+  if (statusContratacao === 'aberto' && !cust) return '';
+
+  const st = String((cust && cust.status) || projeto.entregaStatus || (statusContratacao === 'concluido' ? 'LIBERADO' : 'EM_CUSTODIA')).toUpperCase();
+  const valorAcordado = cust ? Number(cust.valorAcordado || cust.valorOrcamentoRetido || 0) : lerNumeroMoeda(projeto.orcamento);
+
+  let titulo = 'Intermediação e Saldo Reservado FreeLink';
+  let desc = '';
+  let badge = '';
+  let acoes = '';
+
+  if (st === 'EM_CUSTODIA') {
+    badge = `<span class="escrow-countdown-pill" style="background:rgba(37,99,235,0.12);color:var(--blue-color);border-color:rgba(37,99,235,0.3);"><i class="fa-solid fa-shield-halved"></i> Valor reservado: ${formatarMoedaBRL(valorAcordado)}</span>`;
+    if (papel === 'freelancer') {
+      desc = 'O valor está reservado no saldo FreeLink para este projeto. Ao finalizar o serviço, clique em "Marcar Trabalho como Entregue" para iniciar o prazo de aprovação de 7 dias.';
+      acoes = `
+        <button type="button" class="btn-accept-proposal" onclick="abrirModalEntrega('${escapeHtml(projeto.id)}')">
+          <i class="fa-solid fa-box-open"></i> Marcar Trabalho como Entregue
+        </button>
+        <a href="suporte.html?projetoId=${encodeURIComponent(projeto.id)}" class="btn-view-profile" style="text-decoration:none;">
+          <i class="fa-solid fa-headset"></i> Abrir Suporte
+        </a>
+      `;
+    } else {
+      desc = 'O valor acordado está reservado no saldo FreeLink. Aguarde o freelancer marcar o trabalho como entregue para revisar e solicitar o repasse.';
+      acoes = `
+        <a href="suporte.html?projetoId=${encodeURIComponent(projeto.id)}" class="btn-view-profile" style="text-decoration:none;">
+          <i class="fa-solid fa-headset"></i> Abrir Suporte / Mediação
+        </a>
+      `;
+    }
+  } else if (st === 'ENTREGUE') {
+    const restante = formatarContagemRegressiva7Dias((cust && cust.prazoAprovacaoEm) || projeto.prazoAprovacaoEm);
+    badge = `<span class="escrow-countdown-pill"><i class="fa-regular fa-clock"></i> ${escapeHtml(restante || 'Prazo de 7 dias em andamento')}</span>`;
+    const nota = (cust && cust.notaEntrega) || projeto.notaEntrega || '';
+    const link = (cust && cust.linkEntrega) || projeto.linkEntrega || '';
+    desc = `Entrega registrada pelo freelancer.${nota ? ` Observação: "${escapeHtml(nota)}"` : ''}${link ? ` · Link: ${escapeHtml(link)}` : ''} Sem aprovação ou disputa em 7 dias, o pagamento é liberado automaticamente ao freelancer.`;
+    if (papel === 'contratante') {
+      acoes = `
+        <button type="button" class="btn-accept-proposal" onclick="aprovarEntregaProjeto('${escapeHtml(projeto.id)}')">
+          <i class="fa-solid fa-check-double"></i> Aprovar Entrega &amp; Liberar Pagamento
+        </button>
+        <a href="suporte.html?projetoId=${encodeURIComponent(projeto.id)}&disputa=1" class="btn-reject-proposal" style="text-decoration:none;">
+          <i class="fa-solid fa-triangle-exclamation"></i> Contestar / Abrir Disputa
+        </a>
+      `;
+    } else {
+      acoes = `
+        <a href="suporte.html?projetoId=${encodeURIComponent(projeto.id)}" class="btn-view-profile" style="text-decoration:none;">
+          <i class="fa-solid fa-headset"></i> Falar com o Suporte
+        </a>
+      `;
+    }
+  } else if (st === 'EM_DISPUTA') {
+    const chamadoId = (cust && cust.disputaChamadoId) || projeto.disputaChamadoId;
+    badge = `<span class="escrow-countdown-pill"><i class="fa-solid fa-scale-balanced"></i> Em Mediação (Liberação automática pausada)</span>`;
+    desc = `Há uma disputa/chamado aberto no Suporte FreeLink${chamadoId ? ` (#${chamadoId})` : ''}. Envie prints e comprovantes no chamado para nossa equipe concluir a mediação.`;
+    acoes = `
+      <a href="suporte.html${chamadoId ? `?chamado=${encodeURIComponent(chamadoId)}` : `?projetoId=${encodeURIComponent(projeto.id)}`}" class="btn-open-chat" style="text-decoration:none;">
+        <i class="fa-solid fa-headset"></i> Acompanhar Chamado de Mediação
+      </a>
+    `;
+  } else if (st === 'REPASSE_PENDENTE') {
+    badge = `<span class="escrow-countdown-pill"><i class="fa-solid fa-arrow-right-arrow-left"></i> Repasse Pix em processamento</span>`;
+    desc = `O Asaas recebeu a solicitação de repasse de ${formatarMoedaBRL(valorAcordado)}. O projeto será concluído quando a transferência for confirmada.`;
+    acoes = `
+      <a href="suporte.html?projetoId=${encodeURIComponent(projeto.id)}" class="btn-view-profile" style="text-decoration:none;">
+        <i class="fa-solid fa-headset"></i> Falar com o Suporte
+      </a>
+    `;
+  } else if (st === 'REPASSE_FALHOU') {
+    badge = `<span class="proposal-status-badge status-recusada"><i class="fa-solid fa-triangle-exclamation"></i> Repasse precisa de revisão</span>`;
+    desc = 'O Asaas não confirmou a transferência. O valor permanece reservado e o FreeLink precisa revisar os dados ou o motivo da falha.';
+    acoes = `
+      <a href="suporte.html?projetoId=${encodeURIComponent(projeto.id)}" class="btn-reject-proposal" style="text-decoration:none;">
+        <i class="fa-solid fa-headset"></i> Contatar o Suporte
+      </a>
+    `;
+  } else if (st === 'LIBERADO' || statusContratacao === 'concluido') {
+    const tipoLib = (cust && cust.tipoLiberacao) || projeto.tipoLiberacao || 'APROVACAO_EMPRESA';
+    const textoTipo = tipoLib === 'AUTOMATICA_7_DIAS'
+      ? 'Liberado automaticamente após 7 dias'
+      : (tipoLib === 'MEDIACAO_SUPORTE' ? 'Liberado via Mediação FreeLink' : 'Liberado após aprovação da empresa');
+    badge = `<span class="project-status-pill status-concluido" style="margin:0;"><i class="fa-solid fa-circle-check"></i> ${escapeHtml(textoTipo)}</span>`;
+    desc = `Repasse Pix de ${formatarMoedaBRL(valorAcordado)} confirmado pelo Asaas.`;
+  } else if (st === 'ESTORNADO') {
+    badge = `<span class="proposal-status-badge status-recusada">Estornado à carteira da empresa</span>`;
+    desc = 'Valor estornado após resolução da mediação.';
+  }
+
+  return `
+    <div class="escrow-status-card">
+      <div class="escrow-status-header">
+        <div>
+          <h3 style="font-size:16.5px;color:var(--text-heading);font-weight:800;margin-bottom:4px;">
+            <i class="fa-solid fa-shield-halved" style="color:var(--primary-color);"></i> ${titulo}
+          </h3>
+          <p style="font-size:13.5px;color:var(--text-muted);margin:0;">${desc}</p>
+        </div>
+        ${badge}
+      </div>
+      ${acoes ? `<div class="escrow-actions-row">${acoes}</div>` : ''}
+    </div>
+  `;
+}
+
+window.abrirModalEntrega = function(projetoId) {
+  const modal = document.getElementById('modal-entrega-trabalho');
+  const form = document.getElementById('form-entrega-trabalho');
+  if (!modal || !form) return;
+  modal.style.display = 'flex';
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const token = localStorage.getItem('freelink_token');
+    if (!token) {
+      showToast('Faça login novamente.', 'error');
+      return;
+    }
+    const notaEntrega = document.getElementById('entrega-nota').value.trim();
+    const linkEntrega = document.getElementById('entrega-link').value.trim();
+    try {
+      const res = await fetch(`/api/projetos/${encodeURIComponent(projetoId)}/entregar`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+        body: JSON.stringify({ notaEntrega, linkEntrega })
+      });
+      const dados = await res.json();
+      if (!res.ok) {
+        showToast(dados.erro || 'Erro ao registrar entrega.', 'error');
+        return;
+      }
+      modal.style.display = 'none';
+      form.reset();
+      showToast('Entrega registrada! A empresa tem até 7 dias para aprovar ou abrir disputa.', 'success');
+      await sincronizarProjetosComServidor();
+      carregarDetalhesProjeto();
+    } catch (err) {
+      showToast('Falha de conexão ao registrar entrega.', 'error');
+    }
+  };
+};
+
+window.fecharModalEntrega = function() {
+  const modal = document.getElementById('modal-entrega-trabalho');
+  if (modal) modal.style.display = 'none';
+};
+
+window.aprovarEntregaProjeto = async function(projetoId) {
+  if (!confirm('Confirmar aprovação da entrega e liberar o pagamento integral ao freelancer?')) return;
+  const token = localStorage.getItem('freelink_token');
+  if (!token) {
+    showToast('Faça login novamente.', 'error');
+    return;
+  }
+  try {
+    const res = await fetch(`/api/projetos/${encodeURIComponent(projetoId)}/aprovar-entrega`, {
+      method: 'POST',
+      headers: { 'Authorization': 'Bearer ' + token }
+    });
+    const dados = await res.json();
+    if (!res.ok) {
+      showToast(dados.erro || 'Não foi possível liberar o pagamento.', 'error');
+      return;
+    }
+    showToast('✅ Entrega aprovada e valor liberado no registro do FreeLink!', 'success');
+    await sincronizarProjetosComServidor();
+    await carregarDetalhesProjeto();
+    setTimeout(() => abrirModalAvaliacao(projetoId, 'contratante'), 350);
+  } catch (err) {
+    showToast('Erro de conexão ao aprovar entrega.', 'error');
+  }
+};
+
 function configurarEnvioProposta(projeto) {
   const containerAcao = document.getElementById('container-acao-propostas');
   if (!containerAcao) return;
 
   const usuarioLogado = getCurrentUser();
+  const normId = v => String(v == null ? '' : v).replace(/^(db_|google_)/i, '');
   const isDono = Boolean(usuarioLogado && (
-    (projeto.criadorId != null && usuarioLogado.id != null && String(projeto.criadorId) === String(usuarioLogado.id)) ||
+    (projeto.criadorId != null && usuarioLogado.id != null && normId(projeto.criadorId) === normId(usuarioLogado.dbId || usuarioLogado.id)) ||
     (projeto.criadorEmail && usuarioLogado.email && projeto.criadorEmail.trim().toLowerCase() === usuarioLogado.email.trim().toLowerCase()) ||
-    (projeto.empresa && usuarioLogado.nome && projeto.empresa.trim().toLowerCase() === usuarioLogado.nome.trim().toLowerCase())
+    (!projeto.criadorId && projeto.empresa && usuarioLogado.nome && projeto.empresa.trim().toLowerCase() === usuarioLogado.nome.trim().toLowerCase())
   ));
-  const bloquearPropostaDoCriador = () => {
-    if (!isDono) return false;
-    showToast('Você não pode enviar proposta para um projeto que publicou.', 'error');
-    return true;
-  };
 
   const propostas = Array.isArray(projeto.listaPropostas) ? projeto.listaPropostas : [];
+  const propostaJaAceita = Boolean(
+    projeto.propostaAceitaId ||
+    ['em_andamento', 'concluido'].includes(String(projeto.statusContratacao || '').toLowerCase()) ||
+    propostas.some(p => String(p.status || '').toLowerCase() === 'aceita')
+  );
+
+  const bloquearEnvioProposta = () => {
+    if (isDono) {
+      showToast('Você não pode enviar proposta para um projeto que publicou.', 'error');
+      return true;
+    }
+    if (!usuarioLogado) {
+      showToast('Faça login como freelancer para enviar sua proposta.', 'info');
+      window.location.href = `login.html?redirect=detalhes-projeto.html?id=${encodeURIComponent(projeto.id)}`;
+      return true;
+    }
+    if (ehContaEmpresa(usuarioLogado)) {
+      showToast('Apenas contas de freelancer podem enviar propostas.', 'error');
+      return true;
+    }
+    if (propostaJaAceita) {
+      showToast('As propostas para este projeto já foram encerradas porque uma proposta foi aceita.', 'error');
+      return true;
+    }
+    return false;
+  };
 
   let bannerConcluidoHtml = '';
   if (projeto.statusContratacao === 'concluido') {
@@ -2011,7 +2587,7 @@ function configurarEnvioProposta(projeto) {
         <div class="completed-review-item">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 8px;">
             <span style="font-size: 13.5px; font-weight: 700; color: var(--text-heading);">
-              <i class="fa-solid fa-building" style="color: var(--primary-color);"></i> Avaliação do Contratante (${escapeHtml(projeto.avaliacaoContratante.autor)})
+              <i class="fa-solid fa-building" style="color: var(--primary-color);"></i> Avaliação da Empresa (${escapeHtml(projeto.avaliacaoContratante.autor)})
             </span>
             <span style="color: #f59e0b; font-size: 13px;">${'<i class="fa-solid fa-star"></i>'.repeat(projeto.avaliacaoContratante.estrelas || 5)}</span>
           </div>
@@ -2048,13 +2624,13 @@ function configurarEnvioProposta(projeto) {
         <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px; margin-bottom: 12px;">
           <div>
             <span class="badge-projeto-concluido">
-              <i class="fa-solid fa-trophy" style="color: #f59e0b;"></i> Projeto Finalizado com Sucesso
+              <i class="fa-solid fa-trophy" style="color: #f59e0b;"></i> Projeto concluído
             </span>
             <h3 style="font-size: 19px; font-weight: 800; color: var(--text-heading); margin: 6px 0 2px;">
-              Parceria Concluída &amp; Avaliada
+              Parceria Concluída &amp; Pagamento Liberado
             </h3>
             <p style="font-size: 13.5px; color: var(--text-muted); margin: 0;">
-              Contratante: <strong>${escapeHtml(projeto.empresa)}</strong> | Freelancer: <strong>${escapeHtml(projeto.freelancerContratado || 'Contratado')}</strong>
+              Empresa: <strong>${escapeHtml(projeto.empresa)}</strong> | Freelancer: <strong>${escapeHtml(projeto.freelancerContratado || 'Contratado')}</strong>
             </p>
           </div>
         </div>
@@ -2064,7 +2640,7 @@ function configurarEnvioProposta(projeto) {
   }
 
   if (isDono) {
-    // --- MODO CONTRATANTE: Painel de Propostas Recebidas ---
+    const custodiaHtml = renderizarPainelCustodiaProjeto(projeto, 'contratante');
     let propostasHtml = '';
     if (propostas.length === 0) {
       propostasHtml = `
@@ -2092,37 +2668,31 @@ function configurarEnvioProposta(projeto) {
             }
 
             let acoes = `
-              <button type="button" class="btn-view-profile" onclick="abrirPerfilModal('${prop.usuarioId || ''}', '${escapeHtml(prop.usuarioEmail || '')}')">
+              <button type="button" class="btn-view-profile" onclick="abrirPerfilModal('${escapeHtml(prop.usuarioId || '')}', '${escapeHtml(prop.usuarioEmail || '')}')">
                 <i class="fa-solid fa-id-card"></i> Ver Perfil Completo
               </button>
             `;
 
-            if (status === 'pendente') {
+            if (status === 'pendente' && !propostaJaAceita) {
               acoes += `
-                <button type="button" class="btn-accept-proposal" onclick="aceitarProposta('${projeto.id}', '${prop.id}')">
+                <button type="button" class="btn-accept-proposal" onclick="aceitarProposta('${escapeHtml(projeto.id)}', '${escapeHtml(prop.id)}')">
                   <i class="fa-solid fa-check"></i> Aceitar Proposta
                 </button>
-                <button type="button" class="btn-reject-proposal" onclick="recusarProposta('${projeto.id}', '${prop.id}')">
+                <button type="button" class="btn-reject-proposal" onclick="recusarProposta('${escapeHtml(projeto.id)}', '${escapeHtml(prop.id)}')">
                   <i class="fa-solid fa-xmark"></i> Recusar
                 </button>
               `;
             } else if (isAceita) {
               acoes += `
-                <button type="button" class="btn-open-chat" onclick="abrirChatProjeto('${projeto.id}', '${prop.id}')">
+                <button type="button" class="btn-open-chat" onclick="abrirChatProjeto('${escapeHtml(projeto.id)}', '${escapeHtml(prop.id)}')">
                   <i class="fa-solid fa-comments"></i> Conversar no Chat
                 </button>
               `;
 
-              if (projeto.statusContratacao === 'em_andamento') {
+              if (projeto.statusContratacao === 'concluido') {
                 acoes += `
-                  <button type="button" class="btn-finish-project" onclick="abrirModalAvaliacao('${projeto.id}', 'contratante')">
-                    <i class="fa-solid fa-star"></i> Finalizar Projeto &amp; Avaliar
-                  </button>
-                `;
-              } else if (projeto.statusContratacao === 'concluido') {
-                acoes += `
-                  <button type="button" class="btn-finish-project" style="background: var(--bg-card); color: #f59e0b !important; border: 1.5px solid #f59e0b;" onclick="abrirModalAvaliacao('${projeto.id}', 'contratante')">
-                    <i class="fa-solid fa-star"></i> Ver Avaliação
+                  <button type="button" class="btn-finish-project" style="background: var(--bg-card); color: #f59e0b !important; border: 1.5px solid #f59e0b;" onclick="abrirModalAvaliacao('${escapeHtml(projeto.id)}', 'contratante')">
+                    <i class="fa-solid fa-star"></i> ${projeto.avaliacaoContratante ? 'Avaliado' : 'Avaliar Freelancer'}
                   </button>
                 `;
               }
@@ -2136,7 +2706,7 @@ function configurarEnvioProposta(projeto) {
             return `
               <div class="proposal-item-card ${isAceita ? 'is-accepted' : ''}">
                 <div class="proposal-card-header">
-                  <div class="proposal-freelancer-info" style="cursor: pointer;" onclick="abrirPerfilModal('${prop.usuarioId || ''}', '${escapeHtml(prop.usuarioEmail || '')}')" title="Clique para ver o perfil completo">
+                  <div class="proposal-freelancer-info" style="cursor: pointer;" onclick="abrirPerfilModal('${escapeHtml(prop.usuarioId || '')}', '${escapeHtml(prop.usuarioEmail || '')}')" title="Clique para ver o perfil completo">
                     ${avatarHtml}
                     <div>
                       <div class="proposal-freelancer-name" style="text-decoration: underline; text-decoration-color: transparent; transition: text-decoration-color 0.2s;">
@@ -2165,16 +2735,17 @@ function configurarEnvioProposta(projeto) {
 
     containerAcao.innerHTML = `
       ${bannerConcluidoHtml}
+      ${custodiaHtml}
 
       <div class="contractor-proposals-panel">
         <div class="panel-header-proposals">
           <div>
             <h2>
               <i class="fa-solid fa-users-gear" style="color: var(--primary-color);"></i>
-              Painel do Contratante: Candidatos &amp; Propostas
+              Painel da Empresa: Candidatos &amp; Propostas
             </h2>
             <p style="font-size: 13px; color: var(--text-muted); margin-top: 4px;">
-              Você publicou este projeto. Acompanhe as propostas recebidas e confira os perfis dos candidatos; não é possível enviar proposta para o próprio projeto.
+              Você publicou este projeto. Acompanhe as propostas recebidas e confira os perfis dos candidatos.
             </p>
           </div>
           <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
@@ -2187,52 +2758,76 @@ function configurarEnvioProposta(projeto) {
       </div>
     `;
   } else {
-    // --- MODO VISITANTE / FREELANCER ---
-    const minhaProposta = usuarioLogado ? propostas.find(p => p.usuarioId === usuarioLogado.id || (p.usuarioEmail && p.usuarioEmail === usuarioLogado.email)) : null;
+    const minhaProposta = usuarioLogado ? propostas.find(p =>
+      normId(p.usuarioId) === normId(usuarioLogado.dbId || usuarioLogado.id) ||
+      (p.usuarioEmail && usuarioLogado.email && p.usuarioEmail.toLowerCase() === usuarioLogado.email.toLowerCase())
+    ) : null;
+
+    if (minhaProposta && minhaProposta.status === 'aceita') {
+      const isConcluido = projeto.statusContratacao === 'concluido';
+      const jaAvaliou = Boolean(projeto.avaliacaoFreelancer);
+      const custodiaHtml = renderizarPainelCustodiaProjeto(projeto, 'freelancer');
+
+      containerAcao.innerHTML = `
+        ${bannerConcluidoHtml}
+        ${custodiaHtml}
+
+        <div style="background: var(--primary-light); border: 2px solid var(--primary-color); padding: 25px 30px; border-radius: 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 20px; box-shadow: var(--shadow-sm);">
+          <div>
+            <h3 style="font-size: 18px; color: var(--text-heading); margin-bottom: 4px; font-weight: 700;">
+              <i class="fa-solid ${isConcluido ? 'fa-trophy' : 'fa-circle-check'}" style="color: ${isConcluido ? '#f59e0b' : 'var(--primary-color)'};"></i>
+              ${isConcluido ? 'Projeto Concluído com Sucesso!' : 'Parabéns! Sua proposta foi ACEITA pela empresa!'}
+            </h3>
+            <p style="color: var(--text-muted); font-size: 14px;">
+              ${isConcluido 
+                ? 'O valor foi liberado no registro do FreeLink; repasse bancário depende da integração de transferências. As avaliações estão arquivadas.'
+                : `Valor acordado: <strong>R$ ${escapeHtml(minhaProposta.valor)}</strong> | Prazo: <strong>${escapeHtml(minhaProposta.prazo)}</strong>.`}
+            </p>
+          </div>
+          <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+            <button type="button" class="btn-open-chat" onclick="abrirChatProjeto('${escapeHtml(projeto.id)}', '${escapeHtml(minhaProposta.id)}')">
+              <i class="fa-solid fa-comments"></i> ${isConcluido ? 'Ver Chat' : 'Abrir Chat com a Empresa'}
+            </button>
+            ${isConcluido && !jaAvaliou
+              ? `<button type="button" class="btn-finish-project" onclick="abrirModalAvaliacao('${escapeHtml(projeto.id)}', 'freelancer')"><i class="fa-solid fa-star"></i> Avaliar Empresa</button>`
+              : ''
+            }
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    if (propostaJaAceita) {
+      containerAcao.innerHTML = `
+        ${bannerConcluidoHtml}
+        <div style="background: var(--bg-card); border: 1.5px solid var(--border-color); padding: 24px 28px; border-radius: 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px;">
+          <div>
+            <h3 style="font-size: 17px; color: var(--text-heading); margin-bottom: 4px;">
+              <i class="fa-solid fa-lock" style="color: var(--text-muted);"></i> Propostas Encerradas
+            </h3>
+            <p style="color: var(--text-muted); font-size: 13.5px; margin: 0;">
+              A empresa já aceitou uma proposta para este projeto. Não é mais possível enviar novas propostas.
+            </p>
+          </div>
+          <span class="proposal-status-badge status-recusada">Encerrado</span>
+        </div>
+      `;
+      return;
+    }
 
     if (minhaProposta) {
-      if (minhaProposta.status === 'aceita') {
-        const isConcluido = projeto.statusContratacao === 'concluido';
-        const jaAvaliou = Boolean(projeto.avaliacaoFreelancer);
-
-        containerAcao.innerHTML = `
-          ${bannerConcluidoHtml}
-
-          <div style="background: var(--primary-light); border: 2px solid var(--primary-color); padding: 25px 30px; border-radius: 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 20px; box-shadow: var(--shadow-sm);">
-            <div>
-              <h3 style="font-size: 18px; color: var(--text-heading); margin-bottom: 4px; font-weight: 700;">
-                <i class="fa-solid ${isConcluido ? 'fa-trophy' : 'fa-circle-check'}" style="color: ${isConcluido ? '#f59e0b' : 'var(--primary-color)'};"></i> 
-                ${isConcluido ? 'Projeto Concluído com Sucesso!' : 'Parabéns! Sua proposta foi ACEITA pelo cliente!'}
-              </h3>
-              <p style="color: var(--text-muted); font-size: 14px;">
-                ${isConcluido 
-                  ? 'A parceria foi finalizada e os registros de avaliação estão arquivados.' 
-                  : `Valor acordado: <strong>R$ ${escapeHtml(minhaProposta.valor)}</strong> | Prazo: <strong>${escapeHtml(minhaProposta.prazo)}</strong>. O canal de chat direto está liberado para vocês alinharem o freela.`}
-              </p>
-            </div>
-            <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
-              <button type="button" class="btn-open-chat" onclick="abrirChatProjeto('${projeto.id}', '${minhaProposta.id}')">
-                <i class="fa-solid fa-comments"></i> ${isConcluido ? 'Ver Chat' : 'Abrir Chat com o Contratante'}
-              </button>
-              ${isConcluido 
-                ? `<button type="button" class="btn-finish-project" onclick="abrirModalAvaliacao('${projeto.id}', 'freelancer')"><i class="fa-solid fa-star"></i> ${jaAvaliou ? 'Ver Avaliação' : 'Avaliar Contratante'}</button>`
-                : `<button type="button" class="btn-finish-project" onclick="abrirModalAvaliacao('${projeto.id}', 'freelancer')"><i class="fa-solid fa-star"></i> Concluir &amp; Avaliar Cliente</button>`
-              }
-            </div>
-          </div>
-        `;
-        return;
-      } else if (minhaProposta.status === 'recusada') {
+      if (minhaProposta.status === 'recusada') {
         containerAcao.innerHTML = `
           <div style="background: var(--bg-card); border: 1.5px solid var(--border-color); padding: 22px 28px; border-radius: 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px;">
             <div>
-              <h4 style="font-size: 16px; color: var(--text-heading); margin-bottom: 4px;">Proposta Encerrada</h4>
-              <p style="font-size: 13.5px; color: var(--text-muted);">O contratante optou por outro profissional para esta oportunidade.</p>
+              <h4 style="font-size: 16px; color: var(--text-heading); margin-bottom: 4px;">Proposta Recusada</h4>
+              <p style="font-size: 13.5px; color: var(--text-muted);">A empresa não selecionou esta proposta, mas você pode enviar uma nova oferta enquanto o projeto estiver aberto.</p>
             </div>
             <div style="display: flex; align-items: center; gap: 10px;">
               <span class="proposal-status-badge status-recusada"><i class="fa-solid fa-circle-xmark"></i> Não Selecionado</span>
               <button type="button" class="login-btn btn-trigger-proposta" style="padding: 8px 16px; font-size: 13px; cursor: pointer;">
-                <i class="fa-solid fa-paper-plane"></i> Tentar Novamente
+                <i class="fa-solid fa-paper-plane"></i> Enviar Nova Proposta
               </button>
             </div>
           </div>
@@ -2249,17 +2844,27 @@ function configurarEnvioProposta(projeto) {
               </p>
             </div>
             <span class="proposal-status-badge status-pendente" style="padding: 7px 15px; font-size: 13px;">
-              <i class="fa-solid fa-hourglass-half"></i> Em análise pelo contratante
+              <i class="fa-solid fa-hourglass-half"></i> Em análise pela empresa
             </span>
           </div>
         `;
         return;
       }
+    } else if (usuarioLogado && ehContaEmpresa(usuarioLogado)) {
+      containerAcao.innerHTML = `
+        <div style="background: var(--bg-card); border: 1.5px solid var(--border-color); padding: 22px 28px; border-radius: 16px;">
+          <h3 style="font-size: 17px; color: var(--text-heading); margin-bottom: 4px;">
+            <i class="fa-solid fa-building" style="color: var(--primary-color);"></i> Conta Empresarial
+          </h3>
+          <p style="color: var(--text-muted); font-size: 13.5px; margin: 0;">
+            Apenas contas de freelancer podem enviar propostas para projetos publicados no FreeLink.
+          </p>
+        </div>
+      `;
+      return;
     } else {
-      // Se não enviou proposta ainda, exibe o botão padrão de envio
       containerAcao.innerHTML = `
         ${bannerConcluidoHtml}
-
         <div style="background: var(--bg-card); border: 1.5px solid var(--primary-border); padding: 25px 30px; border-radius: 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 20px; box-shadow: var(--shadow-sm);">
           <div>
             <h3 style="font-size: 18px; color: var(--text-heading); margin-bottom: 4px; font-weight: 700;">Interessado nesta oportunidade?</h3>
@@ -2267,7 +2872,6 @@ function configurarEnvioProposta(projeto) {
               <i class="fa-solid fa-user-check" style="color: var(--primary-color); margin-right: 4px;"></i> <span>${propostas.length} ${propostas.length === 1 ? 'proposta recebida' : 'propostas recebidas'} até o momento.</span>
             </p>
           </div>
-
           <button id="btn-enviar-proposta" class="login-btn btn-trigger-proposta" onclick="abrirModalProposta()" style="padding: 14px 28px; font-size: 15px; display: inline-flex; align-items: center; gap: 10px; cursor: pointer;">
             <i class="fa-solid fa-paper-plane"></i> Enviar Proposta
           </button>
@@ -2276,7 +2880,6 @@ function configurarEnvioProposta(projeto) {
     }
   }
 
-  // Configura os botões de abertura do modal de envio
   const btnsEnviar = document.querySelectorAll('#btn-enviar-proposta, .btn-trigger-proposta');
   const modalProposta = document.getElementById('modal-proposta');
   const formProposta = document.getElementById('form-proposta-envio');
@@ -2284,7 +2887,7 @@ function configurarEnvioProposta(projeto) {
   const btnCancelarModal = document.getElementById('btn-cancelar-modal');
 
   window.abrirModalProposta = function() {
-    if (bloquearPropostaDoCriador()) return;
+    if (bloquearEnvioProposta()) return;
     const modal = document.getElementById('modal-proposta');
     if (modal) modal.style.display = 'flex';
   };
@@ -2301,14 +2904,8 @@ function configurarEnvioProposta(projeto) {
     };
   });
 
-  if (btnFecharModal) {
-    btnFecharModal.onclick = window.fecharModalProposta;
-  }
-
-  if (btnCancelarModal) {
-    btnCancelarModal.onclick = window.fecharModalProposta;
-  }
-
+  if (btnFecharModal) btnFecharModal.onclick = window.fecharModalProposta;
+  if (btnCancelarModal) btnCancelarModal.onclick = window.fecharModalProposta;
   if (modalProposta) {
     modalProposta.onclick = function(e) {
       if (e.target === modalProposta) window.fecharModalProposta();
@@ -2316,10 +2913,16 @@ function configurarEnvioProposta(projeto) {
   }
 
   if (formProposta && modalProposta) {
-    formProposta.onsubmit = function(e) {
+    formProposta.onsubmit = async function(e) {
       e.preventDefault();
-      if (bloquearPropostaDoCriador()) {
+      if (bloquearEnvioProposta()) {
         modalProposta.style.display = 'none';
+        return;
+      }
+
+      const token = localStorage.getItem('freelink_token');
+      if (!token) {
+        showToast('Faça login novamente para enviar sua proposta.', 'error');
         return;
       }
 
@@ -2330,66 +2933,48 @@ function configurarEnvioProposta(projeto) {
       const valor = inputValor ? inputValor.value.trim() : '';
       const prazo = inputPrazo ? inputPrazo.value.trim() : '';
       const mensagem = inputMensagem ? inputMensagem.value.trim() : '';
-      const agora = new Date();
 
       if (!valor || !prazo || !mensagem) {
         showToast('Por favor, preencha todos os campos da proposta.', 'error');
         return;
       }
 
-      let usuarioAtual = getCurrentUser();
-      if (!usuarioAtual) {
-        usuarioAtual = {
-          id: `user_freelancer_${Date.now()}`,
-          nome: "Freelancer Visitante",
-          email: "candidato@freelink.com",
-          tipo: "freelancer",
-          foto: "",
-          especialidade: "Desenvolvedor Freelancer"
-        };
-        login(usuarioAtual);
-        if (typeof atualizarNavbarAutenticacao === 'function') {
-          atualizarNavbarAutenticacao();
+      try {
+        const res = await fetch(`/api/projetos/${encodeURIComponent(projeto.id)}/propostas`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+          body: JSON.stringify({ valor, prazo, mensagem })
+        });
+        const dados = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          showToast(dados.erro || 'Não foi possível enviar sua proposta.', 'error');
+          if (res.status === 409) {
+            modalProposta.style.display = 'none';
+            await sincronizarProjetosComServidor();
+            carregarDetalhesProjeto();
+          }
+          return;
         }
-      }
 
-      const novaProposta = {
-        id: `prop_${Date.now()}`,
-        usuarioId: usuarioAtual ? usuarioAtual.id : 'anon',
-        usuarioNome: usuarioAtual ? usuarioAtual.nome : 'Freelancer',
-        usuarioEmail: usuarioAtual ? usuarioAtual.email : '',
-        usuarioFoto: usuarioAtual ? (usuarioAtual.foto || usuarioAtual.avatar || '') : '',
-        valor: valor.replace(/^R\$\s*/i, '').trim(),
-        prazo: prazo,
-        mensagem: mensagem,
-        status: 'pendente',
-        data: agora.toLocaleDateString('pt-BR'),
-        criadaEm: agora.toISOString()
-      };
+        const projetoAtualizado = dados.projeto || projeto;
+        const projetos = obterProjetos();
+        const idx = projetos.findIndex(p => String(p.id) === String(projeto.id));
+        if (idx !== -1) projetos[idx] = projetoAtualizado;
+        salvarProjetos(projetos);
 
-      const projetos = obterProjetos();
-      const idx = projetos.findIndex(p => String(p.id) === String(projeto.id));
-      if (idx !== -1) {
-        if (!Array.isArray(projetos[idx].listaPropostas)) {
-          projetos[idx].listaPropostas = [];
+        modalProposta.style.display = 'none';
+        formProposta.reset();
+
+        const elemPropostas = document.getElementById('detalhe-propostas');
+        if (elemPropostas) {
+          elemPropostas.textContent = `${projetoAtualizado.propostas} propostas recebidas`;
         }
-        projetos[idx].listaPropostas.push(novaProposta);
-        projetos[idx].propostas = projetos[idx].listaPropostas.length;
-        salvarProjetos(projetos, projetos[idx]);
-        projeto.listaPropostas = projetos[idx].listaPropostas;
-        projeto.propostas = projetos[idx].propostas;
+
+        showToast(`🎉 Proposta enviada com sucesso!`, 'success');
+        configurarEnvioProposta(projetoAtualizado);
+      } catch (err) {
+        showToast('Erro de conexão ao enviar proposta.', 'error');
       }
-
-      modalProposta.style.display = 'none';
-      formProposta.reset();
-
-      const elemPropostas = document.getElementById('detalhe-propostas');
-      if (elemPropostas) {
-        elemPropostas.textContent = `${projeto.propostas} propostas recebidas`;
-      }
-
-      showToast(`🎉 Proposta de R$ ${novaProposta.valor} enviada com sucesso!`, 'success');
-      configurarEnvioProposta(projeto);
     };
   }
 }
@@ -2398,73 +2983,70 @@ function configurarEnvioProposta(projeto) {
 // AÇÕES DO CONTRATANTE: ACEITAR E RECUSAR PROPOSTAS
 // ====================================================================
 
-window.aceitarProposta = function(projetoId, propostaId) {
-  const projetos = obterProjetos();
-  const proj = projetos.find(p => String(p.id) === String(projetoId));
-  if (!proj || !Array.isArray(proj.listaPropostas)) return;
-
-  const prop = proj.listaPropostas.find(p => String(p.id) === String(propostaId));
-  if (!prop) return;
-
-  prop.status = 'aceita';
-  proj.statusContratacao = 'em_andamento';
-  proj.freelancerContratado = prop.usuarioNome;
-  proj.freelancerContratadoId = prop.usuarioId;
-  proj.freelancerContratadoEmail = prop.usuarioEmail || '';
-  proj.propostaAceitaId = prop.id;
-  salvarProjetos(projetos, proj);
-
-  const chatId = `chat_${projetoId}_${propostaId}`;
-  const msgSistemaAceite = `🎉 Proposta aceita! O canal de comunicação entre ${proj.empresa} e ${prop.usuarioNome} está aberto para o projeto "${proj.titulo}".`;
-  const chats = obterChats();
-  if (!chats[chatId]) {
-    chats[chatId] = {
-      id: chatId,
-      projetoId: projetoId,
-      projetoTitulo: proj.titulo,
-      clienteNome: proj.empresa,
-      clienteEmail: proj.criadorEmail || '',
-      freelancerId: prop.usuarioId,
-      freelancerNome: prop.usuarioNome,
-      freelancerEmail: prop.usuarioEmail || '',
-      mensagens: [
-        {
-          id: `msg_sys_1`,
-          remetenteId: 'sistema',
-          remetenteNome: 'FreeLink',
-          texto: msgSistemaAceite,
-          criadoEm: new Date().toISOString(),
-          dataHora: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
-        }
-      ]
-    };
-    salvarChats(chats);
-  }
-
+window.aceitarProposta = async function(projetoId, propostaId) {
   const token = localStorage.getItem('freelink_token');
-  if (token) {
-    const outroEmail = resolverEmailUsuario({ email: prop.usuarioEmail, id: prop.usuarioId, nome: prop.usuarioNome });
-    fetch('/api/chats/abrir', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
-      body: JSON.stringify({
-        idSala: chatId,
-        titulo: proj.titulo,
-        projetoId,
-        propostaId,
-        outroEmail,
-        outroNome: prop.usuarioNome,
-        mensagemSistema: msgSistemaAceite
-      })
-    }).catch(() => {});
+  if (!token) {
+    showToast('Faça login novamente para aceitar a proposta.', 'error');
+    return;
   }
 
-  showToast(`🎉 Proposta de ${prop.usuarioNome} aceita! Abrindo canal de chat...`, 'success');
-  carregarDetalhesProjeto();
+  try {
+    const res = await fetch(`/api/projetos/${encodeURIComponent(projetoId)}/propostas/${encodeURIComponent(propostaId)}/aceitar`, {
+      method: 'POST',
+      headers: { 'Authorization': 'Bearer ' + token }
+    });
+    const dados = await res.json().catch(() => ({}));
 
-  setTimeout(() => {
-    abrirChatProjeto(projetoId, propostaId);
-  }, 600);
+    if (res.status === 402 && dados.codigo === 'SALDO_INSUFICIENTE') {
+      showToast(dados.erro || 'Saldo insuficiente na carteira para garantir esta proposta.', 'info');
+      abrirModalDepositoCarteira(dados.valorFaltanteBase || 500, () => aceitarProposta(projetoId, propostaId));
+      return;
+    }
+
+    if (!res.ok) {
+      showToast(dados.erro || 'Não foi possível aceitar a proposta.', 'error');
+      return;
+    }
+
+    const proj = dados.projeto;
+    const projetos = obterProjetos();
+    const idx = projetos.findIndex(p => String(p.id) === String(projetoId));
+    if (idx !== -1 && proj) projetos[idx] = proj;
+    salvarProjetos(projetos);
+
+    const prop = proj && Array.isArray(proj.listaPropostas)
+      ? proj.listaPropostas.find(p => String(p.id) === String(propostaId))
+      : null;
+
+    const chatId = `chat_${projetoId}_${propostaId}`;
+    const msgSistemaAceite = `🎉 Proposta aceita! O valor foi reservado para o projeto no saldo FreeLink e o canal de comunicação entre ${proj.empresa} e ${prop ? prop.usuarioNome : 'Freelancer'} está aberto para o projeto "${proj.titulo}". Após a entrega e aprovação, o repasse será solicitado ao Asaas.`;
+
+    if (prop) {
+      const outroEmail = resolverEmailUsuario({ email: prop.usuarioEmail, id: prop.usuarioId, nome: prop.usuarioNome });
+      fetch('/api/chats/abrir', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+        body: JSON.stringify({
+          idSala: chatId,
+          titulo: proj.titulo,
+          projetoId,
+          propostaId,
+          outroEmail,
+          outroNome: prop.usuarioNome,
+          mensagemSistema: msgSistemaAceite
+        })
+      }).catch(() => {});
+    }
+
+    showToast(`🎉 Proposta aceita! Novas propostas foram encerradas e o chat foi aberto.`, 'success');
+    await carregarDetalhesProjeto();
+
+    setTimeout(() => {
+      abrirChatProjeto(projetoId, propostaId);
+    }, 600);
+  } catch (err) {
+    showToast('Erro de conexão ao aceitar proposta.', 'error');
+  }
 };
 
 // ====================================================================
@@ -2477,7 +3059,6 @@ window.abrirPerfilModal = async function(usuarioId, usuarioEmail) {
   if (usuarioId) user = usuarios.find(u => String(u.id) === String(usuarioId));
   if (!user && usuarioEmail) user = usuarios.find(u => u.email && u.email.toLowerCase() === usuarioEmail.toLowerCase());
 
-  // Busca sempre a versão mais recente do servidor (PostgreSQL), útil entre PCs diferentes
   if (usuarioId || usuarioEmail) {
     try {
       const qs = new URLSearchParams();
@@ -2531,7 +3112,6 @@ window.abrirPerfilModal = async function(usuarioId, usuarioEmail) {
   if (elemSpec) elemSpec.textContent = user.especialidade || 'Especialista FreeLink';
   if (elemLoc) elemLoc.textContent = user.localizacao || 'Remoto';
 
-  // Avatar
   if (elemAvatarWrap) {
     const foto = user.foto || user.avatar;
     if (foto && foto.trim() !== '') {
@@ -2542,14 +3122,13 @@ window.abrirPerfilModal = async function(usuarioId, usuarioEmail) {
     }
   }
 
-  // Métricas
   const avals = Array.isArray(user.avaliacoes) ? user.avaliacoes : [];
   if (elemRating) {
     if (avals.length > 0) {
-      const media = (avals.reduce((acc, cur) => acc + (cur.estrelas || 5), 0) / avals.length).toFixed(1);
+      const media = (avals.reduce((acc, cur) => acc + (Number(cur.estrelas) || 5), 0) / avals.length).toFixed(1);
       elemRating.innerHTML = `<i class="fa-solid fa-star" style="color: #f59e0b;"></i> ${media} (${avals.length})`;
     } else {
-      elemRating.innerHTML = `<i class="fa-solid fa-star" style="color: #f59e0b;"></i> 5.0 (Novo)`;
+      elemRating.innerHTML = `<i class="fa-solid fa-star" style="color: #f59e0b;"></i> Novo`;
     }
   }
 
@@ -2559,18 +3138,15 @@ window.abrirPerfilModal = async function(usuarioId, usuarioEmail) {
   if (elemAvail) elemAvail.textContent = user.disponibilidade || 'Disponível';
   if (elemResp) elemResp.textContent = user.tempoResposta || '< 2 horas';
 
-  // Bio
   if (elemBio) {
     elemBio.textContent = user.bio || 'Este freelancer ainda não adicionou uma apresentação detalhada ao perfil.';
   }
 
-  // Habilidades
   if (elemSkills) {
     const tags = (user.habilidades || 'Geral, Front-End, Dedicação').split(',').map(s => s.trim()).filter(Boolean);
     elemSkills.innerHTML = tags.map(t => `<span class="cpm-skill-pill">${escapeHtml(t)}</span>`).join('');
   }
 
-  // Experiência
   if (elemExpSection && elemExpText) {
     if (user.experienciaTexto && user.experienciaTexto.trim() !== '') {
       elemExpText.textContent = user.experienciaTexto;
@@ -2580,7 +3156,6 @@ window.abrirPerfilModal = async function(usuarioId, usuarioEmail) {
     }
   }
 
-  // Portfólio
   if (elemPortSection && elemPortText) {
     if (user.portfolioTexto && user.portfolioTexto.trim() !== '') {
       elemPortText.textContent = user.portfolioTexto;
@@ -2590,13 +3165,12 @@ window.abrirPerfilModal = async function(usuarioId, usuarioEmail) {
     }
   }
 
-  // Avaliações
   if (elemReviewsList) {
     if (avals.length > 0) {
       elemReviewsList.innerHTML = avals.map(av => `
         <div class="cpm-review-card">
           <div class="cpm-review-top">
-            <span class="cpm-reviewer-name">${escapeHtml(av.autor || 'Cliente')}</span>
+            <span class="cpm-reviewer-name">${escapeHtml(av.autor || 'Cliente')} ${av.projeto ? `<small style="color:var(--text-muted);font-weight:500;">· ${escapeHtml(av.projeto)}</small>` : ''}</span>
             <span class="cpm-review-stars">${'<i class="fa-solid fa-star"></i>'.repeat(av.estrelas || 5)}</span>
           </div>
           <p class="cpm-review-text">"${escapeHtml(av.comentario || '')}"</p>
@@ -2607,7 +3181,6 @@ window.abrirPerfilModal = async function(usuarioId, usuarioEmail) {
     }
   }
 
-  // Link para página completa
   if (elemLinkFull) {
     const qsFull = new URLSearchParams();
     if (user.id) qsFull.set('id', user.id);
@@ -2639,6 +3212,11 @@ window.abrirModalAvaliacao = function(projetoId, papel = 'contratante') {
   const proj = projetos.find(p => String(p.id) === String(projetoId));
   if (!proj) return;
 
+  if (String(proj.statusContratacao || '').toLowerCase() !== 'concluido') {
+    showToast('A avaliação é liberada após a aprovação da entrega e conclusão do pagamento.', 'info');
+    return;
+  }
+
   const modal = document.getElementById('modal-avaliacao');
   if (!modal) return;
 
@@ -2654,12 +3232,12 @@ window.abrirModalAvaliacao = function(projetoId, papel = 'contratante') {
   const tagsContainer = document.getElementById('reviewTagsContainer');
   const inputComentario = document.getElementById('avaliacao-comentario');
 
-  const outroNome = papel === 'contratante' ? (proj.freelancerContratado || 'Freelancer') : (proj.empresa || 'Cliente');
+  const outroNome = papel === 'contratante' ? (proj.freelancerContratado || 'Freelancer') : (proj.empresa || 'Empresa');
 
   if (elemTitulo) {
     elemTitulo.textContent = papel === 'contratante' 
-      ? `Finalizar & Avaliar ${outroNome}` 
-      : `Concluir Freela & Avaliar ${outroNome}`;
+      ? `Avaliar Freelancer: ${outroNome}`
+      : `Avaliar Empresa: ${outroNome}`;
   }
   if (elemSub) {
     elemSub.textContent = `Projeto: "${proj.titulo}"`;
@@ -2680,8 +3258,8 @@ window.abrirModalAvaliacao = function(projetoId, papel = 'contratante') {
 
   if (inputComentario) {
     inputComentario.value = papel === 'contratante'
-      ? 'Excelente profissional! Entregou antes do prazo com ótima qualidade técnica e comunicação ágil.'
-      : 'Ótima experiência! Cliente forneceu orientações claras e suporte contínuo durante o freela.';
+      ? 'Excelente profissional! Entregou no prazo com ótima qualidade técnica e comunicação ágil.'
+      : 'Ótima experiência! Empresa forneceu orientações claras e suporte contínuo durante o projeto.';
   }
 
   modal.style.display = 'flex';
@@ -2728,10 +3306,10 @@ window.toggleTagAvaliacao = function(btn, tag) {
   }
 };
 
-window.submeterAvaliacao = function() {
+window.submeterAvaliacao = async function() {
   if (!window.avaliacaoAtiva || !window.avaliacaoAtiva.projetoId) return;
 
-  const { projetoId, papel, nota, tagsSelecionadas } = window.avaliacaoAtiva;
+  const { projetoId, nota, tagsSelecionadas } = window.avaliacaoAtiva;
   const inputComentario = document.getElementById('avaliacao-comentario');
   const comentario = inputComentario ? inputComentario.value.trim() : '';
 
@@ -2740,98 +3318,63 @@ window.submeterAvaliacao = function() {
     return;
   }
 
-  const projetos = obterProjetos();
-  const proj = projetos.find(p => String(p.id) === String(projetoId));
-  if (!proj) return;
-
-  const usuarioLogado = getCurrentUser();
-  const meuNome = usuarioLogado ? usuarioLogado.nome : (papel === 'contratante' ? proj.empresa : 'Freelancer');
-
-  const novaAvaliacao = {
-    id: `aval_${Date.now()}`,
-    autor: meuNome,
-    projeto: proj.titulo,
-    estrelas: nota,
-    comentario: comentario,
-    tags: tagsSelecionadas,
-    data: new Date().toLocaleDateString('pt-BR')
-  };
-
-  // Marca projeto como concluído
-  proj.statusContratacao = 'concluido';
-  if (papel === 'contratante') {
-    proj.avaliacaoContratante = novaAvaliacao;
-  } else {
-    proj.avaliacaoFreelancer = novaAvaliacao;
-  }
-  salvarProjetos(projetos, proj);
-
-  // Adiciona a avaliação ao usuário avaliado na base global de usuários
-  const usuarios = obterUsuarios();
-  let usuarioAlvo = null;
-  if (papel === 'contratante') {
-    usuarioAlvo = usuarios.find(u => (proj.freelancerContratadoId && u.id === proj.freelancerContratadoId) || (proj.freelancerContratado && u.nome && u.nome.toLowerCase() === proj.freelancerContratado.toLowerCase()));
-  } else {
-    usuarioAlvo = usuarios.find(u => (proj.criadorId && u.id === proj.criadorId) || (proj.criadorEmail && u.email === proj.criadorEmail) || (proj.empresa && u.nome && u.nome.toLowerCase() === proj.empresa.toLowerCase()));
-  }
-
-  if (usuarioAlvo) {
-    if (!Array.isArray(usuarioAlvo.avaliacoes)) {
-      usuarioAlvo.avaliacoes = [];
-    }
-    usuarioAlvo.avaliacoes.unshift(novaAvaliacao);
-    salvarUsuarios(usuarios);
-  }
-
-  // Notificação no Chat (servidor + local)
-  const msgFim = `🏆 Projeto finalizado com sucesso! ${meuNome} avaliou a parceria com ${nota} estrelas: "${comentario}"`;
   const token = localStorage.getItem('freelink_token');
-  if (token && proj.propostaAceitaId) {
-    fetch(`/api/chats/${encodeURIComponent(`chat_${projetoId}_${proj.propostaAceitaId}`)}/mensagens`, {
+  if (!token) {
+    showToast('Faça login novamente para enviar sua avaliação.', 'error');
+    return;
+  }
+
+  try {
+    const res = await fetch(`/api/projetos/${encodeURIComponent(projetoId)}/avaliar`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
-      body: JSON.stringify({ texto: msgFim, sistema: true })
-    }).catch(() => {});
-  }
-
-  const chats = obterChats();
-  Object.keys(chats).forEach(k => {
-    if (chats[k].projetoId === String(projetoId)) {
-      chats[k].mensagens.push({
-        id: `msg_finish_${Date.now()}`,
-        remetenteId: 'sistema',
-        remetenteNome: 'FreeLink',
-        texto: msgFim,
-        criadoEm: new Date().toISOString(),
-        dataHora: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
-      });
-      salvarChats(chats);
-      if (window.chatAtivo && window.chatAtivo.chatId === k) {
-        renderizarMensagensChat(chats[k]);
-      }
+      body: JSON.stringify({ estrelas: nota, comentario, tags: tagsSelecionadas })
+    });
+    const dados = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showToast(dados.erro || 'Não foi possível registrar sua avaliação.', 'error');
+      return;
     }
-  });
 
-  fecharModalAvaliacao();
-  showToast(`⭐ Avaliação enviada e projeto finalizado com sucesso!`, 'success');
-  carregarDetalhesProjeto();
+    const projetos = obterProjetos();
+    const idx = projetos.findIndex(p => String(p.id) === String(projetoId));
+    if (idx !== -1 && dados.projeto) projetos[idx] = dados.projeto;
+    salvarProjetos(projetos);
+
+    fecharModalAvaliacao();
+    showToast('⭐ Avaliação publicada no perfil com sucesso!', 'success');
+    carregarDetalhesProjeto();
+  } catch (err) {
+    showToast('Falha de conexão ao enviar avaliação.', 'error');
+  }
 };
 
-window.recusarProposta = function(projetoId, propostaId) {
+window.recusarProposta = async function(projetoId, propostaId) {
   if (!confirm('Deseja realmente recusar esta proposta?')) return;
-
-  const projetos = obterProjetos();
-  const proj = projetos.find(p => String(p.id) === String(projetoId));
-  if (!proj || !Array.isArray(proj.listaPropostas)) return;
-
-  const prop = proj.listaPropostas.find(p => String(p.id) === String(propostaId));
-  if (!prop) return;
-
-  prop.status = 'recusada';
-  salvarProjetos(projetos, proj);
-
-  showToast('Proposta recusada.', 'info');
-  carregarDetalhesProjeto();
+  const token = localStorage.getItem('freelink_token');
+  if (!token) {
+    showToast('Faça login novamente.', 'error');
+    return;
+  }
+  try {
+    const res = await fetch(`/api/projetos/${encodeURIComponent(projetoId)}/propostas/${encodeURIComponent(propostaId)}/recusar`, {
+      method: 'POST',
+      headers: { 'Authorization': 'Bearer ' + token }
+    });
+    const dados = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showToast(dados.erro || 'Erro ao recusar proposta.', 'error');
+      return;
+    }
+    const projetos = obterProjetos();
+    const idx = projetos.findIndex(p => String(p.id) === String(projetoId));
+    if (idx !== -1 && dados.projeto) projetos[idx] = dados.projeto;
+    salvarProjetos(projetos);
+    showToast('Proposta recusada.', 'info');
+    carregarDetalhesProjeto();
+  } catch (err) {
+    showToast('Erro de conexão ao recusar proposta.', 'error');
+  }
 };
 
 // ====================================================================

@@ -1,12 +1,14 @@
 // server.js
 const express = require('express');
 const cors = require('cors');
+const fs = require('fs');
 const db = require('./db');
 const { contemTermoExplicito } = require('./js/chat-moderacao');
+const paymentGateway = require('./services/paymentGateway');
 
 const app = express();
 app.use(cors()); // Permite que seu frontend converse com este backend
-app.use(express.json({ limit: '10mb' })); // Permite receber dados em formato JSON (inclui foto em base64)
+app.use(express.json({ limit: '17mb' })); // Suporta até quatro imagens de prova de 3 MB em base64
 
 // --- Sessão: token assinado com HMAC (validade de 30 dias) ---
 const crypto = require('crypto');
@@ -20,8 +22,11 @@ function gerarTokenSessao(idUsuario) {
 }
 
 function autenticar(req, res, next) {
-    const [tipo, token] = (req.headers.authorization || '').split(' ');
-    if (tipo !== 'Bearer' || !token || !token.includes('.')) return res.status(401).json({ erro: 'Não autenticado' });
+    const authHeader = req.headers.authorization || '';
+    const [tipo, tokenHeader] = authHeader.split(' ');
+    const tokenQuery = typeof req.query.token === 'string' ? req.query.token : '';
+    const token = (tipo === 'Bearer' && tokenHeader) ? tokenHeader : tokenQuery;
+    if (!token || !token.includes('.')) return res.status(401).json({ erro: 'Não autenticado' });
     const [corpo, assinatura] = token.split('.');
     const esperada = crypto.createHmac('sha256', SEGREDO).update(corpo).digest('base64url');
     const a = Buffer.from(assinatura), b = Buffer.from(esperada);
@@ -37,14 +42,104 @@ function autenticar(req, res, next) {
 }
 
 function autenticarOpcional(req, res, next) {
-    if (!req.headers.authorization) return next();
-    return autenticar(req, res, next);
+    if (!req.headers.authorization && !req.query.token) return next();
+    const authHeader = req.headers.authorization || '';
+    const [tipo, tokenHeader] = authHeader.split(' ');
+    const tokenQuery = typeof req.query.token === 'string' ? req.query.token : '';
+    const token = (tipo === 'Bearer' && tokenHeader) ? tokenHeader : tokenQuery;
+    if (!token || !token.includes('.')) return next();
+    const [corpo, assinatura] = token.split('.');
+    const esperada = crypto.createHmac('sha256', SEGREDO).update(corpo).digest('base64url');
+    const a = Buffer.from(assinatura), b = Buffer.from(esperada);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return next();
+    try {
+        const dados = JSON.parse(Buffer.from(corpo, 'base64url').toString());
+        if (dados.id && dados.exp >= Date.now()) req.idUsuario = dados.id;
+    } catch (e) {}
+    next();
 }
 
 function lerPerfil(json) {
     try { return json ? JSON.parse(json) : {}; } catch (e) { return {}; }
 }
 const path = require('path');
+const SUPPORT_UPLOAD_DIR = process.env.SUPPORT_UPLOAD_DIR
+    ? path.resolve(process.env.SUPPORT_UPLOAD_DIR)
+    : path.join(__dirname, 'uploads', 'suporte');
+try {
+    fs.mkdirSync(SUPPORT_UPLOAD_DIR, { recursive: true });
+} catch (errDir) {
+    console.warn('Aviso: não foi possível criar pasta de uploads de suporte:', errDir.message);
+}
+
+const ADMIN_EMAILS = String(process.env.ADMIN_EMAILS || '')
+    .split(',')
+    .map(e => e.trim().toLowerCase())
+    .filter(Boolean);
+
+function ehAdminSuporte(usuario) {
+    return Boolean(usuario && usuario.email && ADMIN_EMAILS.includes(String(usuario.email).trim().toLowerCase()));
+}
+
+async function carregarUsuarioReq(idUsuario, client = db) {
+    const { rows } = await client.query(
+        'SELECT id_usuario, nome, email, tipo_usuario, avaliacao_media, foto_perfil, biografia, link_portfolio, perfil_json FROM USUARIO WHERE id_usuario = $1',
+        [idUsuario]
+    );
+    return rows[0] || null;
+}
+
+function normalizarIdNum(valor) {
+    const num = String(valor == null ? '' : valor).replace(/^(db_|google_)/i, '').trim();
+    return /^\d+$/.test(num) ? Number(num) : null;
+}
+
+function usuarioEhDonoProjeto(projeto, usuario) {
+    if (!projeto || !usuario) return false;
+    const idProj = normalizarIdNum(projeto.criadorId);
+    if (idProj && Number(idProj) === Number(usuario.id_usuario)) return true;
+    const emailProj = String(projeto.criadorEmail || '').trim().toLowerCase();
+    const emailUser = String(usuario.email || '').trim().toLowerCase();
+    if (emailProj && emailUser && emailProj === emailUser) return true;
+    return false;
+}
+
+function usuarioEhFreelancerProjeto(projeto, usuario, custodia) {
+    if (!projeto || !usuario) return false;
+    if (custodia && custodia.freelancer_id && Number(custodia.freelancer_id) === Number(usuario.id_usuario)) return true;
+    const idFree = normalizarIdNum(projeto.freelancerContratadoId);
+    if (idFree && Number(idFree) === Number(usuario.id_usuario)) return true;
+    const emailFree = String(projeto.freelancerContratadoEmail || '').trim().toLowerCase();
+    const emailUser = String(usuario.email || '').trim().toLowerCase();
+    if (emailFree && emailUser && emailFree === emailUser) return true;
+    const propostas = Array.isArray(projeto.listaPropostas) ? projeto.listaPropostas : [];
+    return propostas.some(p =>
+        p && String(p.status || '').toLowerCase() === 'aceita' && (
+            (normalizarIdNum(p.usuarioId) === Number(usuario.id_usuario)) ||
+            (p.usuarioEmail && emailUser && String(p.usuarioEmail).trim().toLowerCase() === emailUser)
+        )
+    );
+}
+if (cust.disputa_chamado_id) {
+    await client.query(
+        `UPDATE SUPORTE_CHAMADO
+         SET status = 'EM_ANALISE', atualizado_em = CURRENT_TIMESTAMP
+         WHERE id_chamado = $1`,
+        [cust.disputa_chamado_id]
+    );
+    await client.query(
+        `INSERT INTO SUPORTE_MENSAGEM
+         (id_chamado, remetente_nome, remetente_papel, mensagem)
+         VALUES ($1, 'Suporte FreeLink', 'SUPORTE_FREELINK', $2)`,
+        [cust.disputa_chamado_id, `O Asaas não confirmou o repasse. A mediação permanece em análise. ${motivoFalha || 'A equipe verificará a operação antes de qualquer nova tentativa.'}`]
+    );
+}
+
+function mascararCnpj(cnpj) {
+    const digitos = String(cnpj || '').replace(/\D/g, '');
+    if (digitos.length !== 14) return '';
+    return `${digitos.slice(0, 2)}.${digitos.slice(2, 5)}.***/****-${digitos.slice(12, 14)}`;
+}
 app.use((req, res, next) => { res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups'); next(); });
 app.use(express.static(path.join(__dirname, 'html'))); // Serve a pasta html/ (index.html) na raiz http://localhost:3000/
 app.use(express.static(__dirname)); // Serve html/, css/, js/, img/ em http://localhost:3000
@@ -392,11 +487,530 @@ app.post('/api/auth/login', async (req, res) => {
     }
 });
 
+// ====================================================================
+// HELPERS DE AVALIAÇÕES, CARTEIRA E CUSTÓDIA (REGRA DOS 7 DIAS)
+// ====================================================================
+async function buscarAvaliacoesPorUsuario(usuario) {
+    if (!usuario) return [];
+    const email = String(usuario.email || '').trim().toLowerCase();
+    const { rows } = await db.query(
+        `SELECT * FROM AVALIACAO_PLATAFORMA
+         WHERE avaliado_id = $1 OR (LOWER(avaliado_email) = $2 AND $2 <> '')
+         ORDER BY criado_em DESC`,
+        [usuario.id_usuario, email]
+    );
+    return rows.map(r => ({
+        id: r.id_avaliacao,
+        autor: r.avaliador_nome,
+        projeto: r.projeto_titulo || 'Projeto Concluído',
+        projetoId: r.projeto_id,
+        papelAvaliador: r.papel_avaliador,
+        estrelas: Number(r.estrelas),
+        comentario: r.comentario,
+        tags: lerPerfil(r.tags_json) instanceof Array ? lerPerfil(r.tags_json) : [],
+        data: r.criado_em ? new Date(r.criado_em).toLocaleDateString('pt-BR') : '',
+        criadoEm: r.criado_em
+    }));
+}
+
+function mesclarAvaliacoes(avaliacoesBanco, avaliacoesPerfil) {
+    const mapa = new Map();
+    [...(Array.isArray(avaliacoesBanco) ? avaliacoesBanco : []), ...(Array.isArray(avaliacoesPerfil) ? avaliacoesPerfil : [])]
+        .forEach(av => {
+            if (!av || typeof av !== 'object') return;
+            const chave = av.id || `${av.projetoId || av.projeto}:${av.autor}:${av.comentario}`;
+            if (!mapa.has(chave)) mapa.set(chave, av);
+        });
+    return Array.from(mapa.values());
+}
+
+function calcularMediaAvaliacoes(avaliacoes) {
+    const validas = (avaliacoes || []).map(a => Number(a && a.estrelas)).filter(n => Number.isFinite(n) && n >= 1 && n <= 5);
+    if (!validas.length) return 0;
+    return Number((validas.reduce((s, n) => s + n, 0) / validas.length).toFixed(2));
+}
+
+async function garantirCarteiraEmpresa(idUsuario, client = db) {
+    await client.query(
+        'INSERT INTO CARTEIRA_EMPRESA (id_usuario) VALUES ($1) ON CONFLICT (id_usuario) DO NOTHING',
+        [idUsuario]
+    );
+    const { rows } = await client.query('SELECT * FROM CARTEIRA_EMPRESA WHERE id_usuario = $1', [idUsuario]);
+    return rows[0];
+}
+
+async function obterSnapshotBancarioFreelancer(freelancerId, client = db) {
+    if (!freelancerId) return null;
+    const { rows } = await client.query('SELECT * FROM DADOS_BANCARIOS WHERE id_usuario = $1', [freelancerId]);
+    if (!rows.length) return null;
+    const b = rows[0];
+    return {
+        titular_nome: b.titular_nome,
+        titular_documento: b.titular_documento,
+        banco: b.banco,
+        tipo_conta: b.tipo_conta,
+        agencia: b.agencia || '',
+        conta: b.conta || '',
+        pix_tipo: b.pix_tipo || '',
+        pix_chave: b.pix_chave
+    };
+}
+
+async function postarMensagemSistemaSalaProjeto(projetoId, propostaId, texto, client = db) {
+    if (!projetoId || !propostaId || !texto) return;
+    const salaId = `chat_${projetoId}_${propostaId}`.slice(0, 120);
+    await client.query(
+        `INSERT INTO CHAT_MENSAGEM (id_sala, remetente_id, remetente_email, remetente_nome, conteudo)
+         VALUES ($1, 'sistema', '', 'FreeLink', $2)`,
+        [salaId, String(texto)]
+    );
+}
+
+async function liberarCustodiaProjeto({ projetoId, tipoLiberacao, usuarioDisparo, client }) {
+    const { rows: rowsCust } = await client.query(
+        'SELECT * FROM CUSTODIA_PROJETO WHERE projeto_id = $1 FOR UPDATE',
+        [String(projetoId)]
+    );
+    if (!rowsCust.length) throw new Error('Custódia do projeto não encontrada.');
+    const cust = rowsCust[0];
+    if (['LIBERADO', 'ESTORNADO', 'REPASSE_PENDENTE'].includes(cust.status)) {
+        return cust;
+    }
+    if (cust.status === 'REPASSE_FALHOU') {
+        throw new Error('O repasse falhou e precisa ser revisado pela moderação antes de uma nova tentativa.');
+    }
+    if (tipoLiberacao === 'AUTOMATICA_7_DIAS' &&
+        (cust.status !== 'ENTREGUE' || cust.disputa_aberta || !cust.prazo_aprovacao_em ||
+            new Date(cust.prazo_aprovacao_em).getTime() > Date.now())) {
+        throw new Error('A liberação automática exige entrega sem disputa e prazo de 7 dias expirado.');
+    }
+    if (tipoLiberacao === 'APROVACAO_EMPRESA' && cust.status !== 'ENTREGUE') {
+        throw new Error('A empresa só pode liberar o pagamento após a entrega.');
+    }
+    if (tipoLiberacao === 'MEDIACAO_SUPORTE' &&
+        (cust.status !== 'EM_DISPUTA' || !cust.entregue_em)) {
+        throw new Error('A mediação só pode liberar pagamento de uma entrega registrada em disputa.');
+    }
+    if (paymentGateway.obterProvedorAtivo() !== 'asaas') {
+        throw new Error('Para liberar pagamentos reais, configure o Asaas como provedor ativo. Nenhum repasse foi solicitado.');
+    }
+
+    const valorLiberado = paymentGateway.arredondarMoeda(cust.valor_acordado || cust.valor_orcamento_retido || 0);
+    const snapshotBancario = await obterSnapshotBancarioFreelancer(cust.freelancer_id, client);
+    const tiposPixValidos = ['CPF', 'CNPJ', 'EMAIL', 'E-MAIL', 'TELEFONE', 'PHONE', 'EVP', 'CHAVE ALEATORIA'];
+    if (!snapshotBancario ||
+        !snapshotBancario.pix_chave ||
+        !tiposPixValidos.includes(String(snapshotBancario.pix_tipo || '').trim().toUpperCase())) {
+        throw new Error('O freelancer precisa cadastrar uma chave Pix válida antes da liberação do pagamento.');
+    }
+
+    const referenciaRepasse = `freelink-projeto-${String(projetoId)}`;
+    await client.query(
+        `INSERT INTO REPASSE_FREELANCER
+         (projeto_id, freelancer_id, valor, status, referencia_externa, dados_bancarios_snapshot)
+         VALUES ($1, $2, $3, 'PENDENTE', $4, $5)
+         ON CONFLICT (projeto_id) DO NOTHING`,
+        [
+            String(projetoId),
+            cust.freelancer_id,
+            valorLiberado,
+            referenciaRepasse,
+            JSON.stringify(snapshotBancario)
+        ]
+    );
+
+    const { rows: rowsUpd } = await client.query(
+        `UPDATE CUSTODIA_PROJETO
+         SET status = 'REPASSE_PENDENTE',
+             disputa_aberta = FALSE,
+             tipo_liberacao = $2,
+             dados_bancarios_snapshot = $3,
+             atualizado_em = CURRENT_TIMESTAMP
+         WHERE projeto_id = $1
+         RETURNING *`,
+        [String(projetoId), tipoLiberacao, snapshotBancario ? JSON.stringify(snapshotBancario) : null]
+    );
+
+    const { rows: rowsProj } = await client.query('SELECT dados_json FROM PLATAFORMA_PROJETO WHERE id = $1 FOR UPDATE', [String(projetoId)]);
+    if (rowsProj.length) {
+        const proj = lerPerfil(rowsProj[0].dados_json);
+        proj.entregaStatus = 'APROVADA';
+        proj.pagamentoStatus = 'REPASSE_PENDENTE';
+        proj.repasseStatus = 'PENDENTE';
+        proj.tipoLiberacao = tipoLiberacao;
+        await client.query(
+            'UPDATE PLATAFORMA_PROJETO SET dados_json = $1, atualizado_em = CURRENT_TIMESTAMP WHERE id = $2',
+            [JSON.stringify(proj), String(projetoId)]
+        );
+    }
+
+    const msgChat = tipoLiberacao === 'AUTOMATICA_7_DIAS'
+        ? `⏱️ Prazo de 7 dias encerrado sem disputa. O FreeLink solicitou ao Asaas o repasse de R$ ${valorLiberado.toFixed(2).replace('.', ',')}; o projeto será concluído após a confirmação bancária.`
+        : `✅ Entrega aprovada! O FreeLink solicitou ao Asaas o repasse de R$ ${valorLiberado.toFixed(2).replace('.', ',')}; o projeto será concluído após a confirmação bancária.`;
+    await postarMensagemSistemaSalaProjeto(projetoId, cust.proposta_id, msgChat, client);
+
+    return rowsUpd[0];
+}
+
+async function concluirRepasseFreelancer(client, cust, repasse, comprovanteUrl) {
+    if (cust.status === 'LIBERADO') return cust;
+    if (!['REPASSE_PENDENTE', 'REPASSE_FALHOU'].includes(cust.status)) {
+        throw new Error('A custódia não está aguardando confirmação de repasse.');
+    }
+
+    const valorLiberado = paymentGateway.arredondarMoeda(repasse.valor);
+    await garantirCarteiraEmpresa(cust.empresa_id, client);
+    await client.query(
+        `UPDATE CARTEIRA_EMPRESA
+         SET saldo_retido = GREATEST(0, saldo_retido - $1),
+             atualizado_em = CURRENT_TIMESTAMP
+         WHERE id_usuario = $2`,
+        [valorLiberado, cust.empresa_id]
+    );
+
+    const tipoTransacao = cust.tipo_liberacao === 'AUTOMATICA_7_DIAS'
+        ? 'LIBERACAO_AUTOMATICA_7_DIAS'
+        : 'LIBERACAO_FREELANCER';
+    await client.query(
+        `INSERT INTO CARTEIRA_TRANSACAO
+         (id_usuario, projeto_id, tipo, meio_pagamento, valor_base, taxa_plataforma, valor_total, status, referencia_externa, detalhes_json)
+         VALUES ($1, $2, $3, 'ASAAS_PIX', $4, 0, $4, 'CONCLUIDA', $5, $6)`,
+        [
+            cust.empresa_id,
+            String(cust.projeto_id),
+            tipoTransacao,
+            valorLiberado,
+            repasse.referencia_externa,
+            JSON.stringify({
+                freelancerId: cust.freelancer_id,
+                tipoLiberacao: cust.tipo_liberacao,
+                dadosBancarios: lerPerfil(repasse.dados_bancarios_snapshot),
+                provedor: 'asaas',
+                idTransferencia: repasse.asaas_transfer_id,
+                comprovanteUrl: comprovanteUrl || null
+            })
+        ]
+    );
+
+    const { rows: rowsCustAtualizada } = await client.query(
+        `UPDATE CUSTODIA_PROJETO
+         SET status = 'LIBERADO',
+             liberado_em = CURRENT_TIMESTAMP,
+             atualizado_em = CURRENT_TIMESTAMP
+         WHERE projeto_id = $1
+         RETURNING *`,
+        [String(cust.projeto_id)]
+    );
+    await client.query(
+        `UPDATE REPASSE_FREELANCER
+         SET status = 'CONCLUIDO',
+             comprovante_url = $2,
+             atualizado_em = CURRENT_TIMESTAMP
+         WHERE projeto_id = $1`,
+        [String(cust.projeto_id), comprovanteUrl || null]
+    );
+    if (cust.disputa_chamado_id) {
+        await client.query(
+            `UPDATE SUPORTE_CHAMADO
+             SET status = 'RESOLVIDO',
+                 resolucao = 'Repasse Pix confirmado pelo Asaas.',
+                 atualizado_em = CURRENT_TIMESTAMP
+             WHERE id_chamado = $1`,
+            [cust.disputa_chamado_id]
+        );
+        await client.query(
+            `INSERT INTO SUPORTE_MENSAGEM
+             (id_chamado, remetente_nome, remetente_papel, mensagem)
+             VALUES ($1, 'Suporte FreeLink', 'SUPORTE_FREELINK', 'O Asaas confirmou o repasse Pix. A mediação foi concluída.')`,
+            [cust.disputa_chamado_id]
+        );
+    }
+
+    const { rows: rowsProj } = await client.query(
+        'SELECT dados_json FROM PLATAFORMA_PROJETO WHERE id = $1 FOR UPDATE',
+        [String(cust.projeto_id)]
+    );
+    if (rowsProj.length) {
+        const projeto = lerPerfil(rowsProj[0].dados_json);
+        projeto.statusContratacao = 'concluido';
+        projeto.entregaStatus = 'LIBERADO';
+        projeto.pagamentoStatus = 'LIBERADO';
+        projeto.repasseStatus = 'CONCLUIDO';
+        projeto.liberadoEm = new Date().toISOString();
+        projeto.liberadoAutomaticamente = cust.tipo_liberacao === 'AUTOMATICA_7_DIAS';
+        projeto.comprovanteRepasse = comprovanteUrl || null;
+        await client.query(
+            'UPDATE PLATAFORMA_PROJETO SET dados_json = $1, atualizado_em = CURRENT_TIMESTAMP WHERE id = $2',
+            [JSON.stringify(projeto), String(cust.projeto_id)]
+        );
+    }
+
+    await postarMensagemSistemaSalaProjeto(
+        cust.projeto_id,
+        cust.proposta_id,
+        `✅ O Asaas confirmou o repasse Pix de R$ ${valorLiberado.toFixed(2).replace('.', ',')}. O projeto foi concluído.`,
+        client
+    );
+    return rowsCustAtualizada[0];
+}
+
+let liberacaoEmAndamento = false;
+async function processarLiberacoesAutomaticas() {
+    if (liberacaoEmAndamento) return;
+    liberacaoEmAndamento = true;
+    try {
+        await inicializacaoTabelasExtra;
+        const { rows } = await db.query(
+            `SELECT projeto_id FROM CUSTODIA_PROJETO
+             WHERE status = 'ENTREGUE'
+               AND disputa_aberta = FALSE
+               AND prazo_aprovacao_em IS NOT NULL
+               AND prazo_aprovacao_em <= CURRENT_TIMESTAMP`
+        );
+        for (const r of rows) {
+            const client = await db.connect();
+            try {
+                await client.query('BEGIN');
+                await liberarCustodiaProjeto({
+                    projetoId: r.projeto_id,
+                    tipoLiberacao: 'AUTOMATICA_7_DIAS',
+                    client
+                });
+                await client.query('COMMIT');
+            } catch (errLib) {
+                await client.query('ROLLBACK').catch(() => {});
+                console.error('Erro na liberação automática 7 dias:', errLib.message);
+            } finally {
+                client.release();
+            }
+        }
+    } catch (err) {
+        console.error('Erro ao verificar liberações automáticas de 7 dias:', err.message);
+    } finally {
+        liberacaoEmAndamento = false;
+    }
+}
+
+async function atualizarResultadoRepasse({ projetoId, status, idGateway, referenciaExterna, valor, comprovanteUrl, motivoFalha }) {
+    const client = await db.connect();
+    try {
+        await inicializacaoTabelasExtra;
+        await client.query('BEGIN');
+        const { rows: rowsRepasse } = await client.query(
+            'SELECT * FROM REPASSE_FREELANCER WHERE projeto_id = $1 FOR UPDATE',
+            [String(projetoId)]
+        );
+        if (!rowsRepasse.length) {
+            await client.query('ROLLBACK');
+            return false;
+        }
+        const repasse = rowsRepasse[0];
+        if (referenciaExterna && String(referenciaExterna) !== String(repasse.referencia_externa)) {
+            await client.query('ROLLBACK');
+            return false;
+        }
+        if (idGateway && repasse.asaas_transfer_id && String(idGateway) !== String(repasse.asaas_transfer_id)) {
+            await client.query('ROLLBACK');
+            return false;
+        }
+        if (valor != null && paymentGateway.arredondarMoeda(valor) !== paymentGateway.arredondarMoeda(repasse.valor)) {
+            await client.query('ROLLBACK');
+            return false;
+        }
+        if (repasse.status === 'CONCLUIDO') {
+            await client.query('COMMIT');
+            return true;
+        }
+
+        const transferId = idGateway || repasse.asaas_transfer_id;
+        await client.query(
+            `UPDATE REPASSE_FREELANCER
+             SET status = $2,
+                 asaas_transfer_id = COALESCE($3, asaas_transfer_id),
+                 motivo_falha = $4,
+                 comprovante_url = COALESCE($5, comprovante_url),
+                 atualizado_em = CURRENT_TIMESTAMP
+             WHERE projeto_id = $1`,
+            [String(projetoId), status, transferId, motivoFalha || null, comprovanteUrl || null]
+        );
+
+        const { rows: rowsCust } = await client.query(
+            'SELECT * FROM CUSTODIA_PROJETO WHERE projeto_id = $1 FOR UPDATE',
+            [String(projetoId)]
+        );
+        if (!rowsCust.length) {
+            await client.query('ROLLBACK');
+            return false;
+        }
+        const cust = rowsCust[0];
+        if (status === 'CONCLUIDO' && ['REPASSE_PENDENTE', 'REPASSE_FALHOU'].includes(cust.status)) {
+            await concluirRepasseFreelancer(
+                client,
+                cust,
+                { ...repasse, asaas_transfer_id: transferId, referencia_externa: repasse.referencia_externa },
+                comprovanteUrl
+            );
+        } else if (status === 'FALHOU' && cust.status === 'REPASSE_PENDENTE') {
+            await client.query(
+                `UPDATE CUSTODIA_PROJETO SET status = 'REPASSE_FALHOU', atualizado_em = CURRENT_TIMESTAMP
+                 WHERE projeto_id = $1`,
+                [String(projetoId)]
+            );
+            const { rows: rowsProj } = await client.query(
+                'SELECT dados_json FROM PLATAFORMA_PROJETO WHERE id = $1 FOR UPDATE',
+                [String(projetoId)]
+            );
+            if (rowsProj.length) {
+                const projeto = lerPerfil(rowsProj[0].dados_json);
+                projeto.pagamentoStatus = 'REPASSE_FALHOU';
+                projeto.repasseStatus = 'FALHOU';
+                await client.query(
+                    'UPDATE PLATAFORMA_PROJETO SET dados_json = $1, atualizado_em = CURRENT_TIMESTAMP WHERE id = $2',
+                    [JSON.stringify(projeto), String(projetoId)]
+                );
+            }
+        } else if (status === 'PROCESSANDO' && cust.status === 'REPASSE_FALHOU') {
+            await client.query(
+                `UPDATE CUSTODIA_PROJETO SET status = 'REPASSE_PENDENTE', atualizado_em = CURRENT_TIMESTAMP
+                 WHERE projeto_id = $1`,
+                [String(projetoId)]
+            );
+            const { rows: rowsProj } = await client.query(
+                'SELECT dados_json FROM PLATAFORMA_PROJETO WHERE id = $1 FOR UPDATE',
+                [String(projetoId)]
+            );
+            if (rowsProj.length) {
+                const projeto = lerPerfil(rowsProj[0].dados_json);
+                projeto.pagamentoStatus = 'REPASSE_PENDENTE';
+                projeto.repasseStatus = 'PROCESSANDO';
+                await client.query(
+                    'UPDATE PLATAFORMA_PROJETO SET dados_json = $1, atualizado_em = CURRENT_TIMESTAMP WHERE id = $2',
+                    [JSON.stringify(projeto), String(projetoId)]
+                );
+            }
+        }
+        await client.query('COMMIT');
+        return true;
+    } catch (erro) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw erro;
+    } finally {
+        client.release();
+    }
+}
+
+let repassesEmAndamento = false;
+async function processarRepassesPendentes() {
+    if (repassesEmAndamento || paymentGateway.obterProvedorAtivo() !== 'asaas') return;
+    repassesEmAndamento = true;
+    let repasses = [];
+    const client = await db.connect();
+    try {
+        await inicializacaoTabelasExtra;
+        await client.query('BEGIN');
+        await client.query(
+            `UPDATE REPASSE_FREELANCER
+             SET status = 'RECONCILIAR',
+                 motivo_falha = 'A solicitação anterior ficou sem resposta; verifique no Asaas antes de reenviar.',
+                 atualizado_em = CURRENT_TIMESTAMP
+             WHERE status = 'ENVIANDO'
+               AND tentativa_em < CURRENT_TIMESTAMP - INTERVAL '10 minutes'`
+        );
+        const { rows } = await client.query(
+            `SELECT * FROM REPASSE_FREELANCER
+             WHERE status = 'PENDENTE'
+             ORDER BY criado_em
+             LIMIT 10
+             FOR UPDATE SKIP LOCKED`
+        );
+        repasses = rows;
+        for (const repasse of repasses) {
+            await client.query(
+                `UPDATE REPASSE_FREELANCER
+                 SET status = 'ENVIANDO', tentativa_em = CURRENT_TIMESTAMP, atualizado_em = CURRENT_TIMESTAMP
+                 WHERE projeto_id = $1`,
+                [repasse.projeto_id]
+            );
+        }
+        await client.query('COMMIT');
+    } catch (erro) {
+        await client.query('ROLLBACK').catch(() => {});
+        console.error('Erro ao preparar repasses Asaas:', erro.message);
+        repasses = [];
+    } finally {
+        client.release();
+    }
+
+    try {
+        for (const repasse of repasses) {
+            const dadosBancarios = lerPerfil(repasse.dados_bancarios_snapshot);
+            const resultado = await paymentGateway.iniciarRepasseAsaas({
+                valor: repasse.valor,
+                dadosBancarios,
+                referenciaExterna: repasse.referencia_externa
+            });
+            if (resultado.ok) {
+                await atualizarResultadoRepasse({
+                    projetoId: repasse.projeto_id,
+                    status: resultado.status,
+                    idGateway: resultado.idGateway,
+                    referenciaExterna: repasse.referencia_externa,
+                    valor: repasse.valor,
+                    comprovanteUrl: resultado.comprovanteUrl,
+                    motivoFalha: resultado.motivoFalha
+                });
+            } else {
+                await atualizarResultadoRepasse({
+                    projetoId: repasse.projeto_id,
+                    status: resultado.definitivo ? 'FALHOU' : 'RECONCILIAR',
+                    referenciaExterna: repasse.referencia_externa,
+                    valor: repasse.valor,
+                    motivoFalha: resultado.erro
+                });
+            }
+        }
+    } catch (erro) {
+        console.error('Erro ao processar repasse Asaas:', erro.message);
+    } finally {
+        repassesEmAndamento = false;
+    }
+}
+
+setInterval(() => {
+    processarLiberacoesAutomaticas();
+    processarRepassesPendentes();
+}, 60 * 1000);
+
+function formatarCustodiaParaFront(c) {
+    if (!c) return null;
+    return {
+        projetoId: c.projeto_id,
+        empresaId: c.empresa_id,
+        freelancerId: c.freelancer_id,
+        propostaId: c.proposta_id,
+        valorOrcamentoRetido: Number(c.valor_orcamento_retido || 0),
+        valorAcordado: Number(c.valor_acordado || 0),
+        status: c.status,
+        repasseStatus: c.repasse_status || null,
+        repasseMotivoFalha: c.repasse_motivo_falha || null,
+        notaEntrega: c.nota_entrega || '',
+        linkEntrega: c.link_entrega || '',
+        entregueEm: c.entregue_em || null,
+        prazoAprovacaoEm: c.prazo_aprovacao_em || null,
+        disputaAberta: Boolean(c.disputa_aberta),
+        disputaChamadoId: c.disputa_chamado_id || null,
+        liberadoEm: c.liberado_em || null,
+        tipoLiberacao: c.tipo_liberacao || null,
+        dadosBancariosSnapshot: c.dados_bancarios_snapshot ? lerPerfil(c.dados_bancarios_snapshot) : null
+    };
+}
+
 // Perfil do usuário logado (salvo no PostgreSQL, coluna USUARIO.perfil_json)
 app.get('/api/perfil', autenticar, async (req, res) => {
     try {
+        await inicializacaoTabelasExtra;
         const { rows: r } = await db.query(
-            'SELECT id_usuario, nome, email, tipo_usuario, foto_perfil, biografia, link_portfolio, perfil_json FROM USUARIO WHERE id_usuario = $1',
+            'SELECT id_usuario, nome, email, tipo_usuario, avaliacao_media, foto_perfil, biografia, link_portfolio, perfil_json FROM USUARIO WHERE id_usuario = $1',
             [req.idUsuario]
         );
         if (!r.length) return res.status(404).json({ erro: 'Usuário não encontrado' });
@@ -407,6 +1021,9 @@ app.get('/api/perfil', autenticar, async (req, res) => {
         if (!perfil.portfolioLink && u.link_portfolio) perfil.portfolioLink = u.link_portfolio;
         if (perfil.foto === undefined && u.foto_perfil) perfil.foto = u.foto_perfil;
         perfil.tipo = u.tipo_usuario === 'CLIENTE' ? 'contratante' : 'freelancer';
+        const avaliacoesBanco = await buscarAvaliacoesPorUsuario(u);
+        perfil.avaliacoes = mesclarAvaliacoes(avaliacoesBanco, perfil.avaliacoes);
+        perfil.avaliacaoMedia = calcularMediaAvaliacoes(perfil.avaliacoes);
         res.json({
             perfil,
             usuario: {
@@ -427,38 +1044,44 @@ app.put('/api/perfil', autenticar, async (req, res) => {
     if (!perfil || typeof perfil !== 'object' || Array.isArray(perfil)) {
         return res.status(400).json({ erro: 'Perfil inválido' });
     }
-    const tipoInformado = perfil.tipo === 'contratante' ? 'CLIENTE' : (perfil.tipo === 'freelancer' ? 'FREELANCER' : null);
-    // Campos de identidade/segurança nunca são sobrescritos pelo cliente
-    ['id', 'senha', 'email', 'googleId', 'dbId'].forEach(k => delete perfil[k]);
-
-    const nomeNovo = String(perfil.nome || '').trim();
-    const bioNova = perfil.bio !== undefined ? String(perfil.bio) : null;
-    const linkNovo = perfil.portfolioLink || perfil.site || null;
-    const fotoCurta = (typeof perfil.foto === 'string' && !perfil.foto.startsWith('data:') && perfil.foto.length <= 255)
-        ? perfil.foto
-        : null;
-
-    const sql = `
-        UPDATE USUARIO
-        SET perfil_json = $1,
-            nome = COALESCE(NULLIF($2, ''), nome),
-            biografia = COALESCE($3, biografia),
-            link_portfolio = COALESCE($4, link_portfolio),
-            tipo_usuario = COALESCE($5, tipo_usuario),
-            foto_perfil = COALESCE($6, foto_perfil)
-        WHERE id_usuario = $7
-    `;
-    const params = [
-        JSON.stringify(perfil),
-        nomeNovo,
-        bioNova,
-        linkNovo ? String(linkNovo).slice(0, 255) : null,
-        tipoInformado,
-        fotoCurta,
-        req.idUsuario
-    ];
+    // Campos de identidade/segurança/avaliações nunca são sobrescritos arbitrariamente pelo cliente
+    ['id', 'senha', 'email', 'googleId', 'dbId', 'tipo', 'tipo_usuario', 'avaliacoes', 'avaliacaoMedia'].forEach(k => delete perfil[k]);
 
     try {
+        await inicializacaoTabelasExtra;
+        const atualUser = await carregarUsuarioReq(req.idUsuario);
+        if (!atualUser) return res.status(404).json({ erro: 'Usuário não encontrado' });
+        const perfilAtual = lerPerfil(atualUser.perfil_json);
+        if (Array.isArray(perfilAtual.avaliacoes)) {
+            perfil.avaliacoes = perfilAtual.avaliacoes;
+        }
+        perfil.tipo = atualUser.tipo_usuario === 'CLIENTE' ? 'contratante' : 'freelancer';
+
+        const nomeNovo = String(perfil.nome || '').trim();
+        const bioNova = perfil.bio !== undefined ? String(perfil.bio) : null;
+        const linkNovo = perfil.portfolioLink || perfil.site || null;
+        const fotoCurta = (typeof perfil.foto === 'string' && !perfil.foto.startsWith('data:') && perfil.foto.length <= 255)
+            ? perfil.foto
+            : null;
+
+        const sql = `
+            UPDATE USUARIO
+            SET perfil_json = $1,
+                nome = COALESCE(NULLIF($2, ''), nome),
+                biografia = COALESCE($3, biografia),
+                link_portfolio = COALESCE($4, link_portfolio),
+                foto_perfil = COALESCE($5, foto_perfil)
+            WHERE id_usuario = $6
+        `;
+        const params = [
+            JSON.stringify(perfil),
+            nomeNovo,
+            bioNova,
+            linkNovo ? String(linkNovo).slice(0, 255) : null,
+            fotoCurta,
+            req.idUsuario
+        ];
+
         const r = await db.query(sql, params);
         if (!r.rowCount) return res.status(404).json({ erro: 'Usuário não encontrado' });
         res.json({ mensagem: 'Perfil salvo', perfil });
@@ -471,24 +1094,106 @@ app.put('/api/perfil', autenticar, async (req, res) => {
 // ====================================================================
 // USUÁRIOS PÚBLICOS (para abrir perfil em qualquer PC e listar contatos no chat)
 // ====================================================================
-function formatarUsuarioPublico(u) {
+function formatarUsuarioPublico(u, avaliacoesExtra = [], statsEmpresa = null) {
     const p = lerPerfil(u.perfil_json);
-    return Object.assign({}, p, {
+    const copia = Object.assign({}, p);
+    const cnpjRaw = copia.cnpj || copia.documento || '';
+    // Não expor CNPJ completo publicamente; exibe versão mascarada e flag de verificado
+    delete copia.cnpj;
+    delete copia.documento;
+    delete copia.dadosBancarios;
+
+    const avaliacoes = mesclarAvaliacoes(avaliacoesExtra, copia.avaliacoes);
+    const media = calcularMediaAvaliacoes(avaliacoes);
+
+    return Object.assign({}, copia, {
         id: 'db_' + u.id_usuario,
         dbId: u.id_usuario,
-        nome: p.nome || u.nome,
+        nome: copia.nome || u.nome,
         email: u.email,
         tipo: u.tipo_usuario === 'CLIENTE' ? 'contratante' : 'freelancer',
-        foto: p.foto !== undefined ? p.foto : (u.foto_perfil || ''),
-        bio: p.bio !== undefined ? p.bio : (u.biografia || ''),
-        portfolioLink: p.portfolioLink || u.link_portfolio || ''
+        foto: copia.foto !== undefined ? copia.foto : (u.foto_perfil || ''),
+        bio: copia.bio !== undefined ? copia.bio : (u.biografia || ''),
+        portfolioLink: copia.portfolioLink || u.link_portfolio || '',
+        cnpjMascarado: cnpjRaw ? mascararCnpj(cnpjRaw) : '',
+        cnpjVerificado: Boolean(cnpjRaw),
+        avaliacoes,
+        avaliacaoMedia: media,
+        projetosStats: statsEmpresa || undefined
     });
+}
+
+async function calcularStatsEmpresa(u) {
+    if (!u || u.tipo_usuario !== 'CLIENTE') return null;
+    const { rows } = await db.query('SELECT dados_json, criador_id FROM PLATAFORMA_PROJETO');
+    const emailU = String(u.email || '').trim().toLowerCase();
+    let publicados = 0;
+    let concluidos = 0;
+    let emAndamento = 0;
+    const historico = [];
+
+    for (const r of rows) {
+        const p = lerPerfil(r.dados_json);
+        if (!p || !p.id) continue;
+        const mesmoId = normalizarIdNum(r.criador_id) === Number(u.id_usuario) || normalizarIdNum(p.criadorId) === Number(u.id_usuario);
+        const mesmoEmail = p.criadorEmail && String(p.criadorEmail).trim().toLowerCase() === emailU;
+        if (!mesmoId && !mesmoEmail) continue;
+        publicados += 1;
+        const st = String(p.statusContratacao || 'aberto').toLowerCase();
+        if (st === 'concluido') concluidos += 1;
+        else if (st === 'em_andamento') emAndamento += 1;
+        historico.push({
+            id: p.id,
+            titulo: p.titulo,
+            categoria: p.categoria,
+            orcamento: p.orcamento,
+            statusContratacao: st,
+            dataPublicacao: p.dataPublicacao || ''
+        });
+    }
+    return { publicados, concluidos, emAndamento, historico: historico.slice(0, 8) };
 }
 
 app.get('/api/usuarios', async (req, res) => {
     try {
-        const { rows } = await db.query('SELECT id_usuario, nome, email, tipo_usuario, foto_perfil, biografia, link_portfolio, perfil_json FROM USUARIO ORDER BY id_usuario DESC');
-        res.json({ usuarios: rows.map(formatarUsuarioPublico) });
+        await inicializacaoTabelasExtra;
+        const [usersRes, avalRes] = await Promise.all([
+            db.query('SELECT id_usuario, nome, email, tipo_usuario, foto_perfil, biografia, link_portfolio, perfil_json FROM USUARIO ORDER BY id_usuario DESC'),
+            db.query('SELECT * FROM AVALIACAO_PLATAFORMA ORDER BY criado_em DESC')
+        ]);
+        const avaliacoesPorId = new Map();
+        const avaliacoesPorEmail = new Map();
+        for (const a of avalRes.rows) {
+            const fmt = {
+                id: a.id_avaliacao,
+                autor: a.avaliador_nome,
+                projeto: a.projeto_titulo || 'Projeto Concluído',
+                projetoId: a.projeto_id,
+                papelAvaliador: a.papel_avaliador,
+                estrelas: Number(a.estrelas),
+                comentario: a.comentario,
+                tags: lerPerfil(a.tags_json) instanceof Array ? lerPerfil(a.tags_json) : [],
+                data: a.criado_em ? new Date(a.criado_em).toLocaleDateString('pt-BR') : ''
+            };
+            if (a.avaliado_id) {
+                if (!avaliacoesPorId.has(a.avaliado_id)) avaliacoesPorId.set(a.avaliado_id, []);
+                avaliacoesPorId.get(a.avaliado_id).push(fmt);
+            }
+            if (a.avaliado_email) {
+                const em = String(a.avaliado_email).trim().toLowerCase();
+                if (!avaliacoesPorEmail.has(em)) avaliacoesPorEmail.set(em, []);
+                avaliacoesPorEmail.get(em).push(fmt);
+            }
+        }
+        res.json({
+            usuarios: usersRes.rows.map(u => {
+                const extra = [
+                    ...(avaliacoesPorId.get(u.id_usuario) || []),
+                    ...(avaliacoesPorEmail.get(String(u.email || '').toLowerCase()) || [])
+                ];
+                return formatarUsuarioPublico(u, extra);
+            })
+        });
     } catch (erro) {
         return res.status(500).json({ erro: 'Erro ao listar usuários' });
     }
@@ -502,7 +1207,7 @@ app.get('/api/usuarios/perfil', async (req, res) => {
     let sql = '';
     let param = '';
     if (email) {
-        sql = 'SELECT id_usuario, nome, email, tipo_usuario, foto_perfil, biografia, link_portfolio, perfil_json FROM USUARIO WHERE email = $1';
+        sql = 'SELECT id_usuario, nome, email, tipo_usuario, foto_perfil, biografia, link_portfolio, perfil_json FROM USUARIO WHERE LOWER(email) = $1';
         param = email;
     } else if (/^\d+$/.test(idNum)) {
         sql = 'SELECT id_usuario, nome, email, tipo_usuario, foto_perfil, biografia, link_portfolio, perfil_json FROM USUARIO WHERE id_usuario = $1';
@@ -512,89 +1217,2131 @@ app.get('/api/usuarios/perfil', async (req, res) => {
     }
 
     try {
+        await inicializacaoTabelasExtra;
         const { rows } = await db.query(sql, [param]);
         if (!rows.length) return res.status(404).json({ erro: 'Usuário não encontrado' });
-        res.json({ usuario: formatarUsuarioPublico(rows[0]) });
+        const userRow = rows[0];
+        const [avaliacoesExtra, statsEmpresa] = await Promise.all([
+            buscarAvaliacoesPorUsuario(userRow),
+            calcularStatsEmpresa(userRow)
+        ]);
+        res.json({ usuario: formatarUsuarioPublico(userRow, avaliacoesExtra, statsEmpresa) });
     } catch (erro) {
         return res.status(500).json({ erro: 'Erro ao buscar perfil' });
     }
 });
 
 // ====================================================================
-// PROJETOS & PROPOSTAS NO POSTGRESQL (sincronizado entre navegadores/PCs)
+// PROJETOS, PROPOSTAS, CUSTÓDIA (7 DIAS) E AVALIAÇÕES NO POSTGRESQL
 // ====================================================================
-app.get('/api/projetos', async (req, res) => {
+function usuarioPodeVerProjetoConcluido(projeto, usuario, custodia) {
+    if (!usuario) return false;
+    if (ehAdminSuporte(usuario)) return true;
+    return usuarioEhDonoProjeto(projeto, usuario) || usuarioEhFreelancerProjeto(projeto, usuario, custodia);
+}
+
+app.get('/api/projetos', autenticarOpcional, async (req, res) => {
     try {
-        const { rows } = await db.query('SELECT dados_json FROM PLATAFORMA_PROJETO ORDER BY criado_em DESC, id DESC');
-        const projetos = rows.map(r => lerPerfil(r.dados_json)).filter(p => p && p.id);
+        await inicializacaoTabelasExtra;
+        await processarLiberacoesAutomaticas();
+        const [projRes, custRes, userAtual] = await Promise.all([
+            db.query('SELECT dados_json, criador_id FROM PLATAFORMA_PROJETO ORDER BY criado_em DESC, id DESC'),
+            db.query('SELECT * FROM CUSTODIA_PROJETO'),
+            req.idUsuario ? carregarUsuarioReq(req.idUsuario) : Promise.resolve(null)
+        ]);
+
+        const mapaCustodia = new Map(custRes.rows.map(c => [String(c.projeto_id), c]));
+        const projetos = [];
+        for (const r of projRes.rows) {
+            const p = lerPerfil(r.dados_json);
+            if (!p || !p.id) continue;
+            if (!p.criadorId && r.criador_id) p.criadorId = 'db_' + r.criador_id;
+            const custRow = mapaCustodia.get(String(p.id)) || null;
+            if (custRow) p.custodia = formatarCustodiaParaFront(custRow);
+            const concluido = String(p.statusContratacao || '').toLowerCase() === 'concluido';
+            if (concluido && !usuarioPodeVerProjetoConcluido(p, userAtual, custRow)) {
+                continue;
+            }
+            projetos.push(p);
+        }
         res.json({ projetos });
     } catch (erro) {
         return res.status(500).json({ erro: 'Erro ao buscar projetos' });
     }
 });
 
-app.post('/api/projetos/seed', async (req, res) => {
-    const projetos = Array.isArray(req.body && req.body.projetos) ? req.body.projetos : [];
-    if (!projetos.length) return res.json({ inseridos: 0 });
+app.get('/api/projetos/:id', autenticarOpcional, async (req, res) => {
     try {
-        const { rows: r } = await db.query('SELECT COUNT(*) AS total FROM PLATAFORMA_PROJETO');
-        if (Number(r[0].total) > 0) return res.json({ inseridos: 0 });
-        const ids = projetos.map(p => String(p.id));
-        const jsons = projetos.map(p => JSON.stringify(p));
-        await db.query(
-            'INSERT INTO PLATAFORMA_PROJETO (id, dados_json) SELECT * FROM UNNEST($1::varchar[], $2::text[]) ON CONFLICT (id) DO NOTHING',
-            [ids, jsons]
-        );
-        res.json({ inseridos: projetos.length });
-    } catch (err) {
-        return res.status(500).json({ erro: 'Erro ao semear projetos' });
+        await inicializacaoTabelasExtra;
+        await processarLiberacoesAutomaticas();
+        const idProjeto = String(req.params.id);
+        const [{ rows }, { rows: rowsCust }, userAtual] = await Promise.all([
+            db.query('SELECT dados_json, criador_id FROM PLATAFORMA_PROJETO WHERE id = $1', [idProjeto]),
+            db.query('SELECT * FROM CUSTODIA_PROJETO WHERE projeto_id = $1', [idProjeto]),
+            req.idUsuario ? carregarUsuarioReq(req.idUsuario) : Promise.resolve(null)
+        ]);
+        if (!rows.length) return res.status(404).json({ erro: 'Projeto não encontrado' });
+        const p = lerPerfil(rows[0].dados_json);
+        if (!p.criadorId && rows[0].criador_id) p.criadorId = 'db_' + rows[0].criador_id;
+        const custRow = rowsCust[0] || null;
+        if (custRow) p.custodia = formatarCustodiaParaFront(custRow);
+        const concluido = String(p.statusContratacao || '').toLowerCase() === 'concluido';
+        if (concluido && !usuarioPodeVerProjetoConcluido(p, userAtual, custRow)) {
+            return res.status(403).json({ erro: 'Este projeto já foi concluído e não está mais disponível publicamente.' });
+        }
+        return res.json({ projeto: p });
+    } catch (erro) {
+        return res.status(500).json({ erro: 'Erro ao buscar projeto' });
     }
 });
 
-app.post('/api/projetos', autenticarOpcional, async (req, res) => {
+app.post('/api/projetos', autenticar, async (req, res) => {
     const projeto = req.body && req.body.projeto;
-    if (!projeto || !projeto.id) return res.status(400).json({ erro: 'Projeto inválido' });
-    const criadorId = req.idUsuario ? String(req.idUsuario) : null;
-    const projetoSalvo = Object.assign({}, projeto, { criadorId });
-    const sql = `
-        INSERT INTO PLATAFORMA_PROJETO (id, dados_json, criador_id)
-        VALUES ($1, $2, $3)
-        ON CONFLICT (id) DO UPDATE SET
-            dados_json = (EXCLUDED.dados_json::jsonb || jsonb_build_object('criadorId', PLATAFORMA_PROJETO.criador_id))::text,
-            atualizado_em = CURRENT_TIMESTAMP
-    `;
+    if (!projeto || !projeto.id || !projeto.titulo || !projeto.descricao) {
+        return res.status(400).json({ erro: 'Dados do projeto inválidos.' });
+    }
+
+    const client = await db.connect();
     try {
-        await db.query(sql, [String(projeto.id), JSON.stringify(projetoSalvo), criadorId]);
-        res.json({ mensagem: 'Projeto salvo', projeto: projetoSalvo });
+        await inicializacaoTabelasExtra;
+        await client.query('BEGIN');
+
+        const usuario = await carregarUsuarioReq(req.idUsuario, client);
+        if (!usuario) {
+            await client.query('ROLLBACK');
+            return res.status(401).json({ erro: 'Usuário inválido.' });
+        }
+        if (usuario.tipo_usuario !== 'CLIENTE') {
+            await client.query('ROLLBACK');
+            return res.status(403).json({ erro: 'Apenas contas do tipo empresa podem publicar projetos.' });
+        }
+
+        const idProjeto = String(projeto.id).slice(0, 80);
+        const { rows: existentes } = await client.query(
+            'SELECT id, criador_id, dados_json FROM PLATAFORMA_PROJETO WHERE id = $1 FOR UPDATE',
+            [idProjeto]
+        );
+
+        if (existentes.length > 0) {
+            await client.query('ROLLBACK');
+            return res.status(409).json({ erro: 'Já existe um projeto com este identificador.' });
+        }
+
+        const valorBase = lerValorProposta(projeto.orcamento);
+        if (valorBase === null || valorBase <= 0) {
+            await client.query('ROLLBACK');
+            return res.status(400).json({ erro: 'Informe um orçamento válido maior que zero para publicar o projeto.' });
+        }
+
+        await garantirCarteiraEmpresa(usuario.id_usuario, client);
+        const { rows: rowsCart } = await client.query(
+            'SELECT * FROM CARTEIRA_EMPRESA WHERE id_usuario = $1 FOR UPDATE',
+            [usuario.id_usuario]
+        );
+        const carteira = rowsCart[0];
+        const saldoDisponivel = Number(carteira.saldo_disponivel || 0);
+
+        if (saldoDisponivel < valorBase) {
+            const faltante = paymentGateway.arredondarMoeda(valorBase - saldoDisponivel);
+            const calc = paymentGateway.calcularValoresAporte(faltante);
+            await client.query('ROLLBACK');
+            return res.status(402).json({
+                erro: `Saldo insuficiente na carteira digital. Você precisa de R$ ${valorBase.toFixed(2).replace('.', ',')} disponíveis (saldo atual: R$ ${saldoDisponivel.toFixed(2).replace('.', ',')}).`,
+                codigo: 'SALDO_INSUFICIENTE',
+                valorNecessario: valorBase,
+                saldoDisponivel,
+                valorFaltanteBase: faltante,
+                aporteSugerido: calc
+            });
+        }
+
+        await client.query(
+            `UPDATE CARTEIRA_EMPRESA
+             SET saldo_disponivel = saldo_disponivel - $1,
+                 saldo_retido = saldo_retido + $1,
+                 atualizado_em = CURRENT_TIMESTAMP
+             WHERE id_usuario = $2`,
+            [valorBase, usuario.id_usuario]
+        );
+
+        await client.query(
+            `INSERT INTO CARTEIRA_TRANSACAO
+             (id_usuario, projeto_id, tipo, meio_pagamento, valor_base, taxa_plataforma, valor_total, status, detalhes_json)
+             VALUES ($1, $2, 'RETENCAO_PROJETO', 'CARTEIRA_INTERNA', $3, 0, $3, 'CONCLUIDA', $4)`,
+            [
+                usuario.id_usuario,
+                idProjeto,
+                valorBase,
+                JSON.stringify({ tituloProjeto: String(projeto.titulo) })
+            ]
+        );
+
+        await client.query(
+            `INSERT INTO CUSTODIA_PROJETO
+             (projeto_id, empresa_id, valor_orcamento_retido, valor_acordado, status)
+             VALUES ($1, $2, $3, $3, 'ORCAMENTO_RETIDO')`,
+            [idProjeto, usuario.id_usuario, valorBase]
+        );
+
+        const perfilUsuario = lerPerfil(usuario.perfil_json);
+        const nomeEmpresa = perfilUsuario.empresa || perfilUsuario.nome || usuario.nome;
+        const projetoSalvo = {
+            id: idProjeto,
+            titulo: String(projeto.titulo).trim(),
+            categoria: String(projeto.categoria || '').trim(),
+            empresa: nomeEmpresa,
+            criadorId: 'db_' + usuario.id_usuario,
+            criadorEmail: usuario.email,
+            statusContratacao: 'aberto',
+            freelancerContratado: null,
+            localizacao: String(projeto.localizacao || 'Remoto').trim(),
+            modalidade: String(projeto.modalidade || 'Remoto').trim(),
+            orcamento: valorBase.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+            prazo: String(projeto.prazo || '').trim(),
+            habilidades: Array.isArray(projeto.habilidades) ? projeto.habilidades : [],
+            propostas: 0,
+            listaPropostas: [],
+            dataPublicacao: 'Publicado recentemente',
+            descricao: String(projeto.descricao).trim(),
+            custodia: {
+                projetoId: idProjeto,
+                empresaId: usuario.id_usuario,
+                valorOrcamentoRetido: valorBase,
+                valorAcordado: valorBase,
+                status: 'ORCAMENTO_RETIDO'
+            }
+        };
+
+        await client.query(
+            'INSERT INTO PLATAFORMA_PROJETO (id, dados_json, criador_id) VALUES ($1, $2, $3)',
+            [idProjeto, JSON.stringify(projetoSalvo), String(usuario.id_usuario)]
+        );
+
+        await client.query('COMMIT');
+        return res.status(201).json({ mensagem: 'Projeto publicado com sucesso!', projeto: projetoSalvo });
     } catch (erro) {
+        await client.query('ROLLBACK').catch(() => {});
+        console.error('Erro ao salvar projeto:', erro.message);
         return res.status(500).json({ erro: 'Erro ao salvar projeto' });
+    } finally {
+        client.release();
     }
 });
 
 app.delete('/api/projetos/:id', autenticar, async (req, res) => {
+    const client = await db.connect();
     try {
-        const { rows } = await db.query(
-            'SELECT criador_id FROM PLATAFORMA_PROJETO WHERE id = $1',
-            [String(req.params.id)]
+        await inicializacaoTabelasExtra;
+        await client.query('BEGIN');
+        const idProjeto = String(req.params.id);
+        const { rows } = await client.query(
+            'SELECT criador_id, dados_json FROM PLATAFORMA_PROJETO WHERE id = $1 FOR UPDATE',
+            [idProjeto]
         );
-        if (!rows.length) return res.status(404).json({ erro: 'Projeto não encontrado' });
-        if (String(rows[0].criador_id) !== String(req.idUsuario)) {
+        if (!rows.length) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ erro: 'Projeto não encontrado' });
+        }
+        const usuario = await carregarUsuarioReq(req.idUsuario, client);
+        const proj = lerPerfil(rows[0].dados_json);
+        if (String(rows[0].criador_id) !== String(req.idUsuario) && !usuarioEhDonoProjeto(proj, usuario)) {
+            await client.query('ROLLBACK');
             return res.status(403).json({ erro: 'Você não tem permissão para excluir este projeto' });
         }
+        if (proj.statusContratacao && proj.statusContratacao !== 'aberto') {
+            await client.query('ROLLBACK');
+            return res.status(409).json({ erro: 'Não é possível excluir um projeto que já possui proposta aceita ou foi concluído.' });
+        }
 
-        const resultado = await db.query(
-            'DELETE FROM PLATAFORMA_PROJETO WHERE id = $1 AND criador_id = $2',
-            [String(req.params.id), String(req.idUsuario)]
+        const { rows: rowsCust } = await client.query(
+            'SELECT * FROM CUSTODIA_PROJETO WHERE projeto_id = $1 FOR UPDATE',
+            [idProjeto]
         );
-        if (!resultado.rowCount) return res.status(404).json({ erro: 'Projeto não encontrado' });
-        return res.json({ mensagem: 'Projeto excluído com sucesso' });
+        if (rowsCust.length && rowsCust[0].status === 'ORCAMENTO_RETIDO') {
+            const valorEstorno = paymentGateway.arredondarMoeda(rowsCust[0].valor_orcamento_retido || 0);
+            if (valorEstorno > 0) {
+                await garantirCarteiraEmpresa(req.idUsuario, client);
+                await client.query(
+                    `UPDATE CARTEIRA_EMPRESA
+                     SET saldo_retido = GREATEST(0, saldo_retido - $1),
+                         saldo_disponivel = saldo_disponivel + $1,
+                         atualizado_em = CURRENT_TIMESTAMP
+                     WHERE id_usuario = $2`,
+                    [valorEstorno, req.idUsuario]
+                );
+                await client.query(
+                    `INSERT INTO CARTEIRA_TRANSACAO
+                     (id_usuario, projeto_id, tipo, meio_pagamento, valor_base, taxa_plataforma, valor_total, status, detalhes_json)
+                     VALUES ($1, $2, 'ESTORNO_PROJETO', 'CARTEIRA_INTERNA', $3, 0, $3, 'CONCLUIDA', $4)`,
+                    [req.idUsuario, idProjeto, valorEstorno, JSON.stringify({ motivo: 'Exclusão de projeto aberto' })]
+                );
+            }
+            await client.query("UPDATE CUSTODIA_PROJETO SET status = 'ESTORNADO', atualizado_em = CURRENT_TIMESTAMP WHERE projeto_id = $1", [idProjeto]);
+        }
+
+        await client.query('DELETE FROM PLATAFORMA_PROJETO WHERE id = $1', [idProjeto]);
+        await client.query('COMMIT');
+        return res.json({ mensagem: 'Projeto excluído com sucesso e valor base devolvido à carteira.' });
     } catch (erro) {
+        await client.query('ROLLBACK').catch(() => {});
         return res.status(500).json({ erro: 'Erro ao excluir projeto' });
+    } finally {
+        client.release();
+    }
+});
+
+// Envio de proposta (apenas FREELANCER e somente enquanto nenhuma proposta foi aceita)
+app.post('/api/projetos/:id/propostas', autenticar, async (req, res) => {
+    const idProjeto = String(req.params.id);
+    const { valor, prazo, mensagem } = req.body || {};
+    const valorNum = lerValorProposta(valor);
+    const prazoTxt = String(prazo || '').trim();
+    const msgTxt = String(mensagem || '').trim();
+
+    if (valorNum === null || valorNum <= 0 || !prazoTxt || !msgTxt) {
+        return res.status(400).json({ erro: 'Informe valor válido, prazo e mensagem para a proposta.' });
+    }
+    if (contemTermoExplicito(msgTxt)) {
+        return res.status(400).json({ erro: 'A mensagem contém termos impróprios. Revise antes de enviar.' });
+    }
+
+    const client = await db.connect();
+    try {
+        await inicializacaoTabelasExtra;
+        await client.query('BEGIN');
+
+        const usuario = await carregarUsuarioReq(req.idUsuario, client);
+        if (!usuario) {
+            await client.query('ROLLBACK');
+            return res.status(401).json({ erro: 'Usuário inválido.' });
+        }
+        if (usuario.tipo_usuario !== 'FREELANCER') {
+            await client.query('ROLLBACK');
+            return res.status(403).json({ erro: 'Apenas contas de freelancer podem enviar propostas.' });
+        }
+
+        const { rows } = await client.query('SELECT dados_json, criador_id FROM PLATAFORMA_PROJETO WHERE id = $1 FOR UPDATE', [idProjeto]);
+        if (!rows.length) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ erro: 'Projeto não encontrado.' });
+        }
+
+        const projeto = lerPerfil(rows[0].dados_json);
+        if (!projeto.criadorId && rows[0].criador_id) projeto.criadorId = 'db_' + rows[0].criador_id;
+
+        if (usuarioEhDonoProjeto(projeto, usuario)) {
+            await client.query('ROLLBACK');
+            return res.status(403).json({ erro: 'Você não pode enviar proposta para o próprio projeto.' });
+        }
+
+        const lista = Array.isArray(projeto.listaPropostas) ? projeto.listaPropostas : [];
+        const jaAceitou = Boolean(
+            projeto.propostaAceitaId ||
+            (projeto.statusContratacao && projeto.statusContratacao !== 'aberto') ||
+            lista.some(p => String(p.status || '').toLowerCase() === 'aceita')
+        );
+        if (jaAceitou) {
+            await client.query('ROLLBACK');
+            return res.status(409).json({ erro: 'Este projeto já teve uma proposta aceita e não aceita mais novas propostas.' });
+        }
+
+        const jaEnviou = lista.some(p =>
+            p && String(p.status || 'pendente').toLowerCase() === 'pendente' && (
+                normalizarIdNum(p.usuarioId) === Number(usuario.id_usuario) ||
+                (p.usuarioEmail && String(p.usuarioEmail).trim().toLowerCase() === String(usuario.email).trim().toLowerCase())
+            )
+        );
+        if (jaEnviou) {
+            await client.query('ROLLBACK');
+            return res.status(409).json({ erro: 'Você já possui uma proposta em análise para este projeto.' });
+        }
+
+        const perfilU = lerPerfil(usuario.perfil_json);
+        const agora = new Date();
+        const novaProposta = {
+            id: `prop_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
+            usuarioId: 'db_' + usuario.id_usuario,
+            usuarioNome: perfilU.nome || usuario.nome,
+            usuarioEmail: usuario.email,
+            usuarioFoto: perfilU.foto || usuario.foto_perfil || '',
+            valor: valorNum.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+            prazo: prazoTxt,
+            mensagem: msgTxt,
+            status: 'pendente',
+            data: agora.toLocaleDateString('pt-BR'),
+            criadaEm: agora.toISOString()
+        };
+
+        lista.push(novaProposta);
+        projeto.listaPropostas = lista;
+        projeto.propostas = lista.length;
+
+        await client.query(
+            'UPDATE PLATAFORMA_PROJETO SET dados_json = $1, atualizado_em = CURRENT_TIMESTAMP WHERE id = $2',
+            [JSON.stringify(projeto), idProjeto]
+        );
+
+        await client.query('COMMIT');
+        return res.status(201).json({ mensagem: 'Proposta enviada com sucesso!', proposta: novaProposta, projeto });
+    } catch (erro) {
+        await client.query('ROLLBACK').catch(() => {});
+        console.error('Erro ao enviar proposta:', erro.message);
+        return res.status(500).json({ erro: 'Erro ao enviar proposta.' });
+    } finally {
+        client.release();
+    }
+});
+
+// Aceitar proposta (empresa dona do projeto) -> bloqueia novas propostas e garante custódia
+app.post('/api/projetos/:id/propostas/:propostaId/aceitar', autenticar, async (req, res) => {
+    const idProjeto = String(req.params.id);
+    const idProposta = String(req.params.propostaId);
+    const client = await db.connect();
+    try {
+        await inicializacaoTabelasExtra;
+        await client.query('BEGIN');
+
+        const usuario = await carregarUsuarioReq(req.idUsuario, client);
+        if (!usuario || usuario.tipo_usuario !== 'CLIENTE') {
+            await client.query('ROLLBACK');
+            return res.status(403).json({ erro: 'Apenas a empresa contratante pode aceitar propostas.' });
+        }
+
+        const { rows } = await client.query('SELECT dados_json, criador_id FROM PLATAFORMA_PROJETO WHERE id = $1 FOR UPDATE', [idProjeto]);
+        if (!rows.length) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ erro: 'Projeto não encontrado.' });
+        }
+        const projeto = lerPerfil(rows[0].dados_json);
+        if (!projeto.criadorId && rows[0].criador_id) projeto.criadorId = 'db_' + rows[0].criador_id;
+
+        if (!usuarioEhDonoProjeto(projeto, usuario)) {
+            await client.query('ROLLBACK');
+            return res.status(403).json({ erro: 'Você não tem permissão para gerenciar propostas deste projeto.' });
+        }
+
+        const lista = Array.isArray(projeto.listaPropostas) ? projeto.listaPropostas : [];
+        if (projeto.propostaAceitaId || (projeto.statusContratacao && projeto.statusContratacao !== 'aberto')) {
+            await client.query('ROLLBACK');
+            return res.status(409).json({ erro: 'Já existe uma proposta aceita para este projeto.' });
+        }
+
+        const prop = lista.find(p => String(p.id) === idProposta);
+        if (!prop) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ erro: 'Proposta não encontrada.' });
+        }
+
+        const valorAcordado = lerValorProposta(prop.valor);
+        if (valorAcordado === null || valorAcordado <= 0) {
+            await client.query('ROLLBACK');
+            return res.status(400).json({ erro: 'Valor da proposta inválido.' });
+        }
+
+        const { rows: rowsCust } = await client.query('SELECT * FROM CUSTODIA_PROJETO WHERE projeto_id = $1 FOR UPDATE', [idProjeto]);
+        const custAtual = rowsCust[0] || null;
+        const valorRetidoAnterior = custAtual ? paymentGateway.arredondarMoeda(custAtual.valor_orcamento_retido || 0) : 0;
+        const delta = paymentGateway.arredondarMoeda(valorAcordado - valorRetidoAnterior);
+
+        await garantirCarteiraEmpresa(usuario.id_usuario, client);
+        const { rows: rowsCart } = await client.query('SELECT * FROM CARTEIRA_EMPRESA WHERE id_usuario = $1 FOR UPDATE', [usuario.id_usuario]);
+        const saldoDisponivel = Number(rowsCart[0].saldo_disponivel || 0);
+
+        if (delta > 0) {
+            if (saldoDisponivel < delta) {
+                const faltante = paymentGateway.arredondarMoeda(delta - saldoDisponivel);
+                await client.query('ROLLBACK');
+                return res.status(402).json({
+                    erro: `Saldo insuficiente na carteira para garantir esta proposta (necessário adicional de R$ ${delta.toFixed(2).replace('.', ',')}).`,
+                    codigo: 'SALDO_INSUFICIENTE',
+                    valorFaltanteBase: faltante,
+                    aporteSugerido: paymentGateway.calcularValoresAporte(faltante)
+                });
+            }
+            await client.query(
+                `UPDATE CARTEIRA_EMPRESA
+                 SET saldo_disponivel = saldo_disponivel - $1,
+                     saldo_retido = saldo_retido + $1,
+                     atualizado_em = CURRENT_TIMESTAMP
+                 WHERE id_usuario = $2`,
+                [delta, usuario.id_usuario]
+            );
+            await client.query(
+                `INSERT INTO CARTEIRA_TRANSACAO
+                 (id_usuario, projeto_id, tipo, meio_pagamento, valor_base, taxa_plataforma, valor_total, status, detalhes_json)
+                 VALUES ($1, $2, $3, 'CARTEIRA_INTERNA', $4, 0, $4, 'CONCLUIDA', $5)`,
+                [
+                    usuario.id_usuario,
+                    idProjeto,
+                    valorRetidoAnterior > 0 ? 'AJUSTE_PROJETO_ADICIONAL' : 'RETENCAO_PROJETO',
+                    delta,
+                    JSON.stringify({ propostaId: idProposta, freelancer: prop.usuarioNome })
+                ]
+            );
+        } else if (delta < 0) {
+            const retorno = Math.abs(delta);
+            await client.query(
+                `UPDATE CARTEIRA_EMPRESA
+                 SET saldo_retido = GREATEST(0, saldo_retido - $1),
+                     saldo_disponivel = saldo_disponivel + $1,
+                     atualizado_em = CURRENT_TIMESTAMP
+                 WHERE id_usuario = $2`,
+                [retorno, usuario.id_usuario]
+            );
+            await client.query(
+                `INSERT INTO CARTEIRA_TRANSACAO
+                 (id_usuario, projeto_id, tipo, meio_pagamento, valor_base, taxa_plataforma, valor_total, status, detalhes_json)
+                 VALUES ($1, $2, 'AJUSTE_PROJETO_RETORNO', 'CARTEIRA_INTERNA', $3, 0, $3, 'CONCLUIDA', $4)`,
+                [usuario.id_usuario, idProjeto, retorno, JSON.stringify({ propostaId: idProposta })]
+            );
+        }
+
+        // Resolve ID numérico do freelancer no banco
+        let freelancerDbId = normalizarIdNum(prop.usuarioId);
+        if (!freelancerDbId && prop.usuarioEmail) {
+            const { rows: rowsFree } = await client.query('SELECT id_usuario FROM USUARIO WHERE LOWER(email) = LOWER($1)', [prop.usuarioEmail]);
+            if (rowsFree.length) freelancerDbId = rowsFree[0].id_usuario;
+        }
+
+        const { rows: rowsNovaCust } = await client.query(
+            `INSERT INTO CUSTODIA_PROJETO
+             (projeto_id, empresa_id, freelancer_id, proposta_id, valor_orcamento_retido, valor_acordado, status)
+             VALUES ($1, $2, $3, $4, $5, $5, 'EM_CUSTODIA')
+             ON CONFLICT (projeto_id) DO UPDATE SET
+                 empresa_id = EXCLUDED.empresa_id,
+                 freelancer_id = EXCLUDED.freelancer_id,
+                 proposta_id = EXCLUDED.proposta_id,
+                 valor_orcamento_retido = EXCLUDED.valor_orcamento_retido,
+                 valor_acordado = EXCLUDED.valor_acordado,
+                 status = 'EM_CUSTODIA',
+                 atualizado_em = CURRENT_TIMESTAMP
+             RETURNING *`,
+            [idProjeto, usuario.id_usuario, freelancerDbId, idProposta, valorAcordado]
+        );
+
+        lista.forEach(p => {
+            if (String(p.id) === idProposta) {
+                p.status = 'aceita';
+            } else if (String(p.status || 'pendente').toLowerCase() === 'pendente') {
+                p.status = 'recusada';
+            }
+        });
+
+        projeto.listaPropostas = lista;
+        projeto.statusContratacao = 'em_andamento';
+        projeto.freelancerContratado = prop.usuarioNome;
+        projeto.freelancerContratadoId = freelancerDbId ? ('db_' + freelancerDbId) : prop.usuarioId;
+        projeto.freelancerContratadoEmail = prop.usuarioEmail || '';
+        projeto.propostaAceitaId = prop.id;
+        projeto.entregaStatus = 'EM_EXECUCAO';
+        projeto.pagamentoStatus = 'EM_CUSTODIA';
+        projeto.custodia = formatarCustodiaParaFront(rowsNovaCust[0]);
+
+        await client.query(
+            'UPDATE PLATAFORMA_PROJETO SET dados_json = $1, criador_id = COALESCE(criador_id, $2), atualizado_em = CURRENT_TIMESTAMP WHERE id = $3',
+            [JSON.stringify(projeto), String(usuario.id_usuario), idProjeto]
+        );
+
+        await client.query('COMMIT');
+        return res.json({ mensagem: 'Proposta aceita e valor reservado para o projeto no saldo FreeLink.', projeto });
+    } catch (erro) {
+        await client.query('ROLLBACK').catch(() => {});
+        console.error('Erro ao aceitar proposta:', erro.message);
+        return res.status(500).json({ erro: 'Erro ao aceitar proposta.' });
+    } finally {
+        client.release();
+    }
+});
+
+app.post('/api/projetos/:id/propostas/:propostaId/recusar', autenticar, async (req, res) => {
+    const idProjeto = String(req.params.id);
+    const idProposta = String(req.params.propostaId);
+    try {
+        await inicializacaoTabelasExtra;
+        const usuario = await carregarUsuarioReq(req.idUsuario);
+        const { rows } = await db.query('SELECT dados_json, criador_id FROM PLATAFORMA_PROJETO WHERE id = $1', [idProjeto]);
+        if (!rows.length) return res.status(404).json({ erro: 'Projeto não encontrado.' });
+        const projeto = lerPerfil(rows[0].dados_json);
+        if (!projeto.criadorId && rows[0].criador_id) projeto.criadorId = 'db_' + rows[0].criador_id;
+        if (!usuarioEhDonoProjeto(projeto, usuario)) {
+            return res.status(403).json({ erro: 'Sem permissão para recusar propostas deste projeto.' });
+        }
+        const lista = Array.isArray(projeto.listaPropostas) ? projeto.listaPropostas : [];
+        const prop = lista.find(p => String(p.id) === idProposta);
+        if (!prop) return res.status(404).json({ erro: 'Proposta não encontrada.' });
+        if (prop.status === 'aceita') return res.status(409).json({ erro: 'Não é possível recusar uma proposta já aceita.' });
+        prop.status = 'recusada';
+        await db.query('UPDATE PLATAFORMA_PROJETO SET dados_json = $1, atualizado_em = CURRENT_TIMESTAMP WHERE id = $2', [JSON.stringify(projeto), idProjeto]);
+        return res.json({ mensagem: 'Proposta recusada.', projeto });
+    } catch (erro) {
+        return res.status(500).json({ erro: 'Erro ao recusar proposta.' });
+    }
+});
+
+// Freelancer marca trabalho como entregue -> inicia contagem de 7 dias
+app.post('/api/projetos/:id/entregar', autenticar, async (req, res) => {
+    const idProjeto = String(req.params.id);
+    const notaEntrega = String((req.body && req.body.notaEntrega) || '').trim();
+    const linkEntrega = String((req.body && req.body.linkEntrega) || '').trim().slice(0, 500);
+    if (!notaEntrega) {
+        return res.status(400).json({ erro: 'Descreva o que foi entregue para registrar a entrega.' });
+    }
+
+    const client = await db.connect();
+    try {
+        await inicializacaoTabelasExtra;
+        await client.query('BEGIN');
+
+        const usuario = await carregarUsuarioReq(req.idUsuario, client);
+        const { rows } = await client.query('SELECT dados_json FROM PLATAFORMA_PROJETO WHERE id = $1 FOR UPDATE', [idProjeto]);
+        if (!rows.length) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ erro: 'Projeto não encontrado.' });
+        }
+        const projeto = lerPerfil(rows[0].dados_json);
+        const { rows: rowsCust } = await client.query('SELECT * FROM CUSTODIA_PROJETO WHERE projeto_id = $1 FOR UPDATE', [idProjeto]);
+        const cust = rowsCust[0] || null;
+
+        if (!usuarioEhFreelancerProjeto(projeto, usuario, cust)) {
+            await client.query('ROLLBACK');
+            return res.status(403).json({ erro: 'Apenas o freelancer contratado pode marcar a entrega.' });
+        }
+        if (!cust || !['EM_CUSTODIA', 'EM_DISPUTA'].includes(cust.status)) {
+            await client.query('ROLLBACK');
+            return res.status(409).json({ erro: 'Este projeto não está em execução aguardando entrega.' });
+        }
+
+        const { rows: updCust } = await client.query(
+            `UPDATE CUSTODIA_PROJETO
+             SET status = 'ENTREGUE',
+                 nota_entrega = $2,
+                 link_entrega = $3,
+                 entregue_em = CURRENT_TIMESTAMP,
+                 prazo_aprovacao_em = CURRENT_TIMESTAMP + INTERVAL '7 days',
+                 disputa_aberta = FALSE,
+                 atualizado_em = CURRENT_TIMESTAMP
+             WHERE projeto_id = $1
+             RETURNING *`,
+            [idProjeto, notaEntrega, linkEntrega]
+        );
+
+        const custFmt = formatarCustodiaParaFront(updCust[0]);
+        projeto.entregaStatus = 'ENTREGUE';
+        projeto.notaEntrega = notaEntrega;
+        projeto.linkEntrega = linkEntrega;
+        projeto.entregueEm = custFmt.entregueEm;
+        projeto.prazoAprovacaoEm = custFmt.prazoAprovacaoEm;
+        projeto.custodia = custFmt;
+
+        await client.query(
+            'UPDATE PLATAFORMA_PROJETO SET dados_json = $1, atualizado_em = CURRENT_TIMESTAMP WHERE id = $2',
+            [JSON.stringify(projeto), idProjeto]
+        );
+
+        await postarMensagemSistemaSalaProjeto(
+            idProjeto,
+            cust.proposta_id || projeto.propostaAceitaId,
+            `📦 O freelancer marcou o trabalho como entregue! A empresa tem até 7 dias para aprovar e liberar o pagamento ou abrir disputa no suporte caso haja divergência.`,
+            client
+        );
+
+        await client.query('COMMIT');
+        return res.json({ mensagem: 'Entrega registrada! Prazo de 7 dias para aprovação iniciado.', projeto });
+    } catch (erro) {
+        await client.query('ROLLBACK').catch(() => {});
+        console.error('Erro ao registrar entrega:', erro.message);
+        return res.status(500).json({ erro: 'Erro ao registrar entrega.' });
+    } finally {
+        client.release();
+    }
+});
+
+// Empresa aprova entrega e libera pagamento ao freelancer
+app.post('/api/projetos/:id/aprovar-entrega', autenticar, async (req, res) => {
+    const idProjeto = String(req.params.id);
+    const client = await db.connect();
+    try {
+        await inicializacaoTabelasExtra;
+        await client.query('BEGIN');
+
+        const usuario = await carregarUsuarioReq(req.idUsuario, client);
+        const { rows } = await client.query('SELECT dados_json, criador_id FROM PLATAFORMA_PROJETO WHERE id = $1 FOR UPDATE', [idProjeto]);
+        if (!rows.length) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ erro: 'Projeto não encontrado.' });
+        }
+        const projeto = lerPerfil(rows[0].dados_json);
+        if (!projeto.criadorId && rows[0].criador_id) projeto.criadorId = 'db_' + rows[0].criador_id;
+        if (!usuarioEhDonoProjeto(projeto, usuario)) {
+            await client.query('ROLLBACK');
+            return res.status(403).json({ erro: 'Apenas a empresa contratante pode aprovar a entrega.' });
+        }
+
+        const { rows: rowsCust } = await client.query('SELECT * FROM CUSTODIA_PROJETO WHERE projeto_id = $1 FOR UPDATE', [idProjeto]);
+        const cust = rowsCust[0];
+        if (!cust || cust.status !== 'ENTREGUE') {
+            await client.query('ROLLBACK');
+            return res.status(409).json({ erro: 'A liberação só pode ser aprovada após o freelancer registrar a entrega (e sem disputa ativa).' });
+        }
+
+        const custLiberada = await liberarCustodiaProjeto({
+            projetoId: idProjeto,
+            tipoLiberacao: 'APROVACAO_EMPRESA',
+            usuarioDisparo: usuario,
+            client
+        });
+
+        const { rows: rowsFinal } = await client.query('SELECT dados_json FROM PLATAFORMA_PROJETO WHERE id = $1', [idProjeto]);
+        const projFinal = lerPerfil(rowsFinal[0].dados_json);
+        projFinal.custodia = formatarCustodiaParaFront(custLiberada);
+
+        await client.query('COMMIT');
+        return res.json({
+            mensagem: 'Entrega aprovada. O repasse Pix foi colocado na fila do Asaas e o projeto será concluído após a confirmação bancária.',
+            projeto: projFinal
+        });
+    } catch (erro) {
+        await client.query('ROLLBACK').catch(() => {});
+        console.error('Erro ao aprovar entrega:', erro.message);
+        const status = /Asaas como provedor ativo|chave Pix válida/i.test(erro.message) ? 409 : 500;
+        return res.status(status).json({ erro: status === 409 ? erro.message : 'Erro ao aprovar entrega.' });
+    } finally {
+        client.release();
+    }
+});
+
+// Avaliação após conclusão do projeto -> salva em AVALIACAO_PLATAFORMA e aparece no perfil público
+app.post('/api/projetos/:id/avaliar', autenticar, async (req, res) => {
+    const idProjeto = String(req.params.id);
+    const { estrelas, comentario, tags } = req.body || {};
+    const nota = Number(estrelas);
+    const comentTxt = String(comentario || '').trim();
+    const tagsArr = Array.isArray(tags) ? tags.map(t => String(t).trim()).filter(Boolean) : [];
+
+    if (!Number.isInteger(nota) || nota < 1 || nota > 5 || !comentTxt) {
+        return res.status(400).json({ erro: 'Informe nota de 1 a 5 estrelas e um comentário.' });
+    }
+
+    const client = await db.connect();
+    try {
+        await inicializacaoTabelasExtra;
+        await client.query('BEGIN');
+
+        const usuario = await carregarUsuarioReq(req.idUsuario, client);
+        if (!usuario) {
+            await client.query('ROLLBACK');
+            return res.status(401).json({ erro: 'Usuário inválido.' });
+        }
+
+        const { rows } = await client.query('SELECT dados_json, criador_id FROM PLATAFORMA_PROJETO WHERE id = $1 FOR UPDATE', [idProjeto]);
+        if (!rows.length) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ erro: 'Projeto não encontrado.' });
+        }
+        const projeto = lerPerfil(rows[0].dados_json);
+        if (!projeto.criadorId && rows[0].criador_id) projeto.criadorId = 'db_' + rows[0].criador_id;
+        const { rows: rowsCust } = await client.query('SELECT * FROM CUSTODIA_PROJETO WHERE projeto_id = $1', [idProjeto]);
+        const cust = rowsCust[0] || null;
+
+        if (String(projeto.statusContratacao || '').toLowerCase() !== 'concluido') {
+            await client.query('ROLLBACK');
+            return res.status(409).json({ erro: 'O projeto precisa estar concluído (entrega aprovada ou pagamento liberado) para enviar avaliação.' });
+        }
+
+        const souDono = usuarioEhDonoProjeto(projeto, usuario);
+        const souFree = usuarioEhFreelancerProjeto(projeto, usuario, cust);
+        if (!souDono && !souFree) {
+            await client.query('ROLLBACK');
+            return res.status(403).json({ erro: 'Você não participa deste projeto.' });
+        }
+
+        const papel = souDono ? 'contratante' : 'freelancer';
+        if ((papel === 'contratante' && projeto.avaliacaoContratante) || (papel === 'freelancer' && projeto.avaliacaoFreelancer)) {
+            await client.query('ROLLBACK');
+            return res.status(409).json({ erro: 'Você já enviou sua avaliação para este projeto.' });
+        }
+
+        let avaliadoId = null;
+        let avaliadoEmail = '';
+        if (papel === 'contratante') {
+            avaliadoId = (cust && cust.freelancer_id) || normalizarIdNum(projeto.freelancerContratadoId);
+            avaliadoEmail = String(projeto.freelancerContratadoEmail || '').trim().toLowerCase();
+            if (!avaliadoId && avaliadoEmail) {
+                const rF = await client.query('SELECT id_usuario FROM USUARIO WHERE LOWER(email) = $1', [avaliadoEmail]);
+                if (rF.rows.length) avaliadoId = rF.rows[0].id_usuario;
+            }
+        } else {
+            avaliadoId = (cust && cust.empresa_id) || normalizarIdNum(projeto.criadorId);
+            avaliadoEmail = String(projeto.criadorEmail || '').trim().toLowerCase();
+            if (!avaliadoId && avaliadoEmail) {
+                const rC = await client.query('SELECT id_usuario FROM USUARIO WHERE LOWER(email) = $1', [avaliadoEmail]);
+                if (rC.rows.length) avaliadoId = rC.rows[0].id_usuario;
+            }
+        }
+
+        const perfilAvaliador = lerPerfil(usuario.perfil_json);
+        const nomeAutor = perfilAvaliador.empresa || perfilAvaliador.nome || usuario.nome;
+        const idAval = `aval_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`;
+        const novaAvaliacao = {
+            id: idAval,
+            autor: nomeAutor,
+            projeto: projeto.titulo,
+            projetoId: idProjeto,
+            papelAvaliador: papel,
+            estrelas: nota,
+            comentario: comentTxt,
+            tags: tagsArr,
+            data: new Date().toLocaleDateString('pt-BR')
+        };
+
+        await client.query(
+            `INSERT INTO AVALIACAO_PLATAFORMA
+             (id_avaliacao, projeto_id, projeto_titulo, avaliador_id, avaliador_nome, avaliado_id, avaliado_email, papel_avaliador, estrelas, comentario, tags_json)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+            [idAval, idProjeto, projeto.titulo, usuario.id_usuario, nomeAutor, avaliadoId, avaliadoEmail || null, papel, nota, comentTxt, JSON.stringify(tagsArr)]
+        );
+
+        if (papel === 'contratante') {
+            projeto.avaliacaoContratante = novaAvaliacao;
+        } else {
+            projeto.avaliacaoFreelancer = novaAvaliacao;
+        }
+
+        await client.query(
+            'UPDATE PLATAFORMA_PROJETO SET dados_json = $1, atualizado_em = CURRENT_TIMESTAMP WHERE id = $2',
+            [JSON.stringify(projeto), idProjeto]
+        );
+
+        if (avaliadoId) {
+            const { rows: rowsAlvo } = await client.query('SELECT id_usuario, email, perfil_json FROM USUARIO WHERE id_usuario = $1 FOR UPDATE', [avaliadoId]);
+            if (rowsAlvo.length) {
+                const alvo = rowsAlvo[0];
+                const pAlvo = lerPerfil(alvo.perfil_json);
+                const listaAv = Array.isArray(pAlvo.avaliacoes) ? pAlvo.avaliacoes : [];
+                listaAv.unshift(novaAvaliacao);
+                pAlvo.avaliacoes = listaAv;
+                const { rows: rowsNotas } = await client.query(
+                    'SELECT AVG(estrelas)::numeric(3,2) AS media FROM AVALIACAO_PLATAFORMA WHERE avaliado_id = $1',
+                    [avaliadoId]
+                );
+                const media = Number((rowsNotas[0] && rowsNotas[0].media) || nota);
+                await client.query(
+                    'UPDATE USUARIO SET perfil_json = $1, avaliacao_media = $2 WHERE id_usuario = $3',
+                    [JSON.stringify(pAlvo), media, avaliadoId]
+                );
+            }
+        }
+
+        await postarMensagemSistemaSalaProjeto(
+            idProjeto,
+            projeto.propostaAceitaId,
+            `⭐ ${nomeAutor} avaliou a parceria com ${nota} estrelas: "${comentTxt}"`,
+            client
+        );
+
+        await client.query('COMMIT');
+        return res.status(201).json({ mensagem: 'Avaliação registrada e publicada no perfil!', avaliacao: novaAvaliacao, projeto });
+    } catch (erro) {
+        await client.query('ROLLBACK').catch(() => {});
+        console.error('Erro ao registrar avaliação:', erro.message);
+        return res.status(500).json({ erro: 'Erro ao registrar avaliação.' });
+    } finally {
+        client.release();
     }
 });
 
 // ====================================================================
-// CHAT DE CONVERSA REAL NO POSTGRESQL
+// CARTEIRA DIGITAL DA EMPRESA & TAXA DE 20% FREELINK
+// ====================================================================
+app.get('/api/carteira', autenticar, async (req, res) => {
+    try {
+        await inicializacaoTabelasExtra;
+        await processarLiberacoesAutomaticas();
+        const usuario = await carregarUsuarioReq(req.idUsuario);
+        if (!usuario || usuario.tipo_usuario !== 'CLIENTE') {
+            return res.status(403).json({ erro: 'A carteira digital de aportes é exclusiva para contas de empresa.' });
+        }
+        const carteira = await garantirCarteiraEmpresa(usuario.id_usuario);
+        const { rows: transacoes } = await db.query(
+            `SELECT * FROM CARTEIRA_TRANSACAO WHERE id_usuario = $1 ORDER BY id_transacao DESC LIMIT 50`,
+            [usuario.id_usuario]
+        );
+        res.json({
+            carteira: {
+                saldoDisponivel: Number(carteira.saldo_disponivel || 0),
+                saldoRetido: Number(carteira.saldo_retido || 0),
+                totalAportadoBase: Number(carteira.total_aportado_base || 0),
+                totalTaxasPagas: Number(carteira.total_taxas_pagas || 0)
+            },
+            transacoes: transacoes.map(t => ({
+                id: t.id_transacao,
+                projetoId: t.projeto_id,
+                tipo: t.tipo,
+                meioPagamento: t.meio_pagamento,
+                valorBase: Number(t.valor_base || 0),
+                taxaPlataforma: Number(t.taxa_plataforma || 0),
+                valorTotal: Number(t.valor_total || 0),
+                status: t.status,
+                referenciaExterna: t.referencia_externa,
+                detalhes: lerPerfil(t.detalhes_json),
+                criadoEm: t.criado_em
+            })),
+            meiosPagamento: paymentGateway.listarMeiosPagamento()
+        });
+    } catch (erro) {
+        console.error('Erro ao buscar carteira:', erro.message);
+        return res.status(500).json({ erro: 'Erro ao consultar carteira digital.' });
+    }
+});
+
+app.post('/api/carteira/calcular', autenticar, (req, res) => {
+    const valorBase = lerValorProposta(req.body && req.body.valorBase);
+    const calc = paymentGateway.calcularValoresAporte(valorBase);
+    if (!calc) return res.status(400).json({ erro: 'Informe um valor válido maior que zero.' });
+    return res.json(calc);
+});
+
+app.post('/api/carteira/depositos', autenticar, async (req, res) => {
+    const { valorBase, meioPagamento, dadosCartao } = req.body || {};
+    const valorNum = lerValorProposta(valorBase);
+    if (valorNum === null || valorNum <= 0) {
+        return res.status(400).json({ erro: 'Informe um valor base válido maior que zero.' });
+    }
+
+    const client = await db.connect();
+    try {
+        await inicializacaoTabelasExtra;
+        const usuario = await carregarUsuarioReq(req.idUsuario, client);
+        if (!usuario || usuario.tipo_usuario !== 'CLIENTE') {
+            return res.status(403).json({ erro: 'Apenas empresas podem adicionar saldo na carteira.' });
+        }
+
+        const cobranca = await paymentGateway.iniciarCobrancaCarteira({
+            meioPagamento,
+            valorBase: valorNum,
+            usuario,
+            dadosCartao
+        });
+        if (!cobranca.ok) {
+            return res.status(400).json({ erro: cobranca.erro });
+        }
+
+        await client.query('BEGIN');
+        await garantirCarteiraEmpresa(usuario.id_usuario, client);
+
+        const { rows: rowsTrans } = await client.query(
+            `INSERT INTO CARTEIRA_TRANSACAO
+             (id_usuario, tipo, meio_pagamento, valor_base, taxa_plataforma, valor_total, status, referencia_externa, detalhes_json)
+             VALUES ($1, 'DEPOSITO', $2, $3, $4, $5, $6, $7, $8)
+             RETURNING *`,
+            [
+                usuario.id_usuario,
+                cobranca.meioPagamento,
+                cobranca.valorBase,
+                cobranca.taxaPlataforma,
+                cobranca.valorTotal,
+                cobranca.status,
+                cobranca.referenciaExterna,
+                JSON.stringify(cobranca.detalhes || {})
+            ]
+        );
+        const transacao = rowsTrans[0];
+
+        if (cobranca.status === 'CONCLUIDA') {
+            await client.query(
+                `UPDATE CARTEIRA_EMPRESA
+                 SET saldo_disponivel = saldo_disponivel + $1,
+                     total_aportado_base = total_aportado_base + $1,
+                     total_taxas_pagas = total_taxas_pagas + $2,
+                     atualizado_em = CURRENT_TIMESTAMP
+                 WHERE id_usuario = $3`,
+                [cobranca.valorBase, cobranca.taxaPlataforma, usuario.id_usuario]
+            );
+            await client.query(
+                `INSERT INTO RECEITA_PLATAFORMA (id_usuario_empresa, id_transacao, valor_base, percentual_taxa, valor_taxa, meio_pagamento)
+                 VALUES ($1, $2, $3, $4, $5, $6)`,
+                [usuario.id_usuario, transacao.id_transacao, cobranca.valorBase, cobranca.percentualTaxa, cobranca.taxaPlataforma, cobranca.meioPagamento]
+            );
+        }
+
+        const carteiraAtual = await garantirCarteiraEmpresa(usuario.id_usuario, client);
+        await client.query('COMMIT');
+
+        return res.status(201).json({
+            mensagem: cobranca.status === 'CONCLUIDA'
+                ? 'Saldo adicionado à carteira e taxa de 20% do FreeLink registrada!'
+                : 'Cobrança gerada! Conclua o pagamento para creditar o saldo na carteira.',
+            cobranca,
+            transacao: {
+                id: transacao.id_transacao,
+                status: transacao.status,
+                meioPagamento: transacao.meio_pagamento,
+                valorBase: Number(transacao.valor_base),
+                taxaPlataforma: Number(transacao.taxa_plataforma),
+                valorTotal: Number(transacao.valor_total),
+                referenciaExterna: transacao.referencia_externa,
+                detalhes: cobranca.detalhes
+            },
+            carteira: {
+                saldoDisponivel: Number(carteiraAtual.saldo_disponivel || 0),
+                saldoRetido: Number(carteiraAtual.saldo_retido || 0),
+                totalAportadoBase: Number(carteiraAtual.total_aportado_base || 0),
+                totalTaxasPagas: Number(carteiraAtual.total_taxas_pagas || 0)
+            }
+        });
+    } catch (erro) {
+        await client.query('ROLLBACK').catch(() => {});
+        console.error('Erro ao processar depósito:', erro.message);
+        return res.status(500).json({ erro: 'Erro ao processar depósito na carteira.' });
+    } finally {
+        client.release();
+    }
+});
+
+app.post('/api/webhooks/mercadopago', async (req, res) => {
+    if (paymentGateway.obterProvedorAtivo() !== 'mercadopago') {
+        return res.status(503).json({ erro: 'Webhook do gateway não está configurado.' });
+    }
+
+    const signatureParts = String(req.headers['x-signature'] || '')
+        .split(',')
+        .map(part => part.trim().split('='))
+        .filter(part => part.length === 2);
+    const signature = Object.fromEntries(signatureParts);
+    const requestId = String(req.headers['x-request-id'] || '');
+    const paymentId = String((req.body && req.body.data && req.body.data.id) || req.query['data.id'] || '').trim();
+    if (!signature.ts || !signature.v1 || !requestId || !paymentId) {
+        return res.status(400).json({ erro: 'Assinatura ou dados do webhook inválidos.' });
+    }
+
+    const manifest = `id:${paymentId.toLowerCase()};request-id:${requestId};ts:${signature.ts};`;
+    const assinaturaEsperada = crypto
+        .createHmac('sha256', process.env.MERCADOPAGO_WEBHOOK_SECRET)
+        .update(manifest)
+        .digest('hex');
+    const assinaturaRecebida = Buffer.from(signature.v1, 'hex');
+    const assinaturaCalculada = Buffer.from(assinaturaEsperada, 'hex');
+    if (assinaturaRecebida.length !== assinaturaCalculada.length ||
+        !crypto.timingSafeEqual(assinaturaRecebida, assinaturaCalculada)) {
+        return res.status(401).json({ erro: 'Assinatura do webhook inválida.' });
+    }
+
+    const tipoNotificacao = String((req.body && (req.body.type || req.body.action)) || '');
+    if (tipoNotificacao && !tipoNotificacao.toLowerCase().includes('payment')) {
+        return res.sendStatus(200);
+    }
+
+    let pagamento;
+    try {
+        const gatewayResponse = await fetch(`https://api.mercadopago.com/v1/payments/${encodeURIComponent(paymentId)}`, {
+            headers: { Authorization: `Bearer ${process.env.MERCADOPAGO_ACCESS_TOKEN}` }
+        });
+        pagamento = await gatewayResponse.json();
+        if (!gatewayResponse.ok) {
+            console.error('Mercado Pago não confirmou pagamento notificado:', pagamento.message || gatewayResponse.status);
+            return res.status(502).json({ erro: 'Não foi possível validar o pagamento no gateway.' });
+        }
+    } catch (erro) {
+        console.error('Falha ao consultar pagamento notificado:', erro.message);
+        return res.status(502).json({ erro: 'Falha ao consultar o pagamento no gateway.' });
+    }
+
+    const referencia = String(pagamento.external_reference || '');
+    if (!referencia) return res.status(400).json({ erro: 'Pagamento sem referência de cobrança FreeLink.' });
+
+    const client = await db.connect();
+    try {
+        await inicializacaoTabelasExtra;
+        await client.query('BEGIN');
+        const { rows } = await client.query(
+            `SELECT * FROM CARTEIRA_TRANSACAO
+             WHERE referencia_externa = $1 AND tipo = 'DEPOSITO'
+             FOR UPDATE`,
+            [referencia]
+        );
+        if (!rows.length) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ erro: 'Cobrança FreeLink não encontrada.' });
+        }
+
+        const transacao = rows[0];
+        if (String(pagamento.external_reference) !== String(transacao.referencia_externa)) {
+            await client.query('ROLLBACK');
+            return res.status(400).json({ erro: 'A referência do pagamento não corresponde à cobrança.' });
+        }
+        if (transacao.status !== 'PENDENTE') {
+            await client.query('COMMIT');
+            return res.sendStatus(200);
+        }
+
+        const statusGateway = String(pagamento.status || '').toLowerCase();
+        const novoStatus = statusGateway === 'approved'
+            ? 'CONCLUIDA'
+            : (['rejected', 'cancelled'].includes(statusGateway) ? 'FALHOU' : 'PENDENTE');
+        await client.query(
+            'UPDATE CARTEIRA_TRANSACAO SET status = $1 WHERE id_transacao = $2',
+            [novoStatus, transacao.id_transacao]
+        );
+
+        if (novoStatus === 'CONCLUIDA') {
+            const empresa = await carregarUsuarioReq(transacao.id_usuario, client);
+            if (!empresa || empresa.tipo_usuario !== 'CLIENTE') {
+                await client.query('ROLLBACK');
+                return res.status(409).json({ erro: 'A cobrança não pertence a uma conta de empresa.' });
+            }
+            await garantirCarteiraEmpresa(empresa.id_usuario, client);
+            await client.query(
+                `UPDATE CARTEIRA_EMPRESA
+                 SET saldo_disponivel = saldo_disponivel + $1,
+                     total_aportado_base = total_aportado_base + $1,
+                     total_taxas_pagas = total_taxas_pagas + $2,
+                     atualizado_em = CURRENT_TIMESTAMP
+                 WHERE id_usuario = $3`,
+                [transacao.valor_base, transacao.taxa_plataforma, empresa.id_usuario]
+            );
+            await client.query(
+                `INSERT INTO RECEITA_PLATAFORMA (id_usuario_empresa, id_transacao, valor_base, percentual_taxa, valor_taxa, meio_pagamento)
+                 VALUES ($1, $2, $3, 20.00, $4, $5)`,
+                [empresa.id_usuario, transacao.id_transacao, transacao.valor_base, transacao.taxa_plataforma, transacao.meio_pagamento]
+            );
+        }
+
+        await client.query('COMMIT');
+        return res.sendStatus(200);
+    } catch (erro) {
+        await client.query('ROLLBACK').catch(() => {});
+        console.error('Erro ao processar webhook do gateway:', erro.message);
+        return res.status(500).json({ erro: 'Erro ao atualizar o pagamento notificado.' });
+    } finally {
+        client.release();
+    }
+});
+
+app.post('/api/webhooks/asaas', async (req, res) => {
+    if (paymentGateway.obterProvedorAtivo() !== 'asaas') {
+        return res.status(503).json({ erro: 'Webhook Asaas não está configurado.' });
+    }
+
+    const tokenEsperado = Buffer.from(String(process.env.ASAAS_WEBHOOK_TOKEN || ''));
+    const tokenRecebido = Buffer.from(String(req.headers['asaas-access-token'] || ''));
+    if (!tokenEsperado.length || tokenEsperado.length !== tokenRecebido.length ||
+        !crypto.timingSafeEqual(tokenEsperado, tokenRecebido)) {
+        return res.status(401).json({ erro: 'Token do webhook Asaas inválido.' });
+    }
+
+    const evento = req.body || {};
+    const eventoId = String(evento.id || '').trim();
+    const tipoEvento = String(evento.event || '').trim().toUpperCase();
+    if (!eventoId || !tipoEvento) {
+        return res.status(400).json({ erro: 'Evento Asaas inválido.' });
+    }
+
+    if (tipoEvento === 'PAYMENT_RECEIVED') {
+        const pagamento = evento.payment || {};
+        const referencia = String(pagamento.externalReference || '');
+        const idPagamento = String(pagamento.id || '');
+        if (!referencia || !idPagamento || String(pagamento.status || '').toUpperCase() !== 'RECEIVED') {
+            return res.status(400).json({ erro: 'Notificação de pagamento sem dados de recebimento válidos.' });
+        }
+
+        const client = await db.connect();
+        try {
+            await inicializacaoTabelasExtra;
+            await client.query('BEGIN');
+            const { rows } = await client.query(
+                `SELECT * FROM CARTEIRA_TRANSACAO
+                 WHERE referencia_externa = $1 AND tipo = 'DEPOSITO'
+                 FOR UPDATE`,
+                [referencia]
+            );
+            if (!rows.length) {
+                await client.query('ROLLBACK');
+                return res.status(404).json({ erro: 'Cobrança FreeLink não encontrada.' });
+            }
+            const transacao = rows[0];
+            const detalhes = lerPerfil(transacao.detalhes_json);
+            if (String(detalhes.idGateway || '') !== idPagamento ||
+                paymentGateway.arredondarMoeda(pagamento.value) !== paymentGateway.arredondarMoeda(transacao.valor_total)) {
+                await client.query('ROLLBACK');
+                return res.status(409).json({ erro: 'Pagamento Asaas não corresponde à cobrança registrada.' });
+            }
+            const { rows: eventoInserido } = await client.query(
+                `INSERT INTO ASAAS_EVENTO_PROCESSADO (evento_id)
+                 VALUES ($1) ON CONFLICT (evento_id) DO NOTHING RETURNING evento_id`,
+                [eventoId]
+            );
+            if (!eventoInserido.length || transacao.status !== 'PENDENTE') {
+                await client.query('COMMIT');
+                return res.sendStatus(200);
+            }
+
+            const empresa = await carregarUsuarioReq(transacao.id_usuario, client);
+            if (!empresa || empresa.tipo_usuario !== 'CLIENTE') {
+                await client.query('ROLLBACK');
+                return res.status(409).json({ erro: 'A cobrança não pertence a uma conta de empresa.' });
+            }
+            await client.query(
+                `UPDATE CARTEIRA_TRANSACAO
+                 SET status = 'CONCLUIDA'
+                 WHERE id_transacao = $1`,
+                [transacao.id_transacao]
+            );
+            await garantirCarteiraEmpresa(empresa.id_usuario, client);
+            await client.query(
+                `UPDATE CARTEIRA_EMPRESA
+                 SET saldo_disponivel = saldo_disponivel + $1,
+                     total_aportado_base = total_aportado_base + $1,
+                     total_taxas_pagas = total_taxas_pagas + $2,
+                     atualizado_em = CURRENT_TIMESTAMP
+                 WHERE id_usuario = $3`,
+                [transacao.valor_base, transacao.taxa_plataforma, empresa.id_usuario]
+            );
+            await client.query(
+                `INSERT INTO RECEITA_PLATAFORMA
+                 (id_usuario_empresa, id_transacao, valor_base, percentual_taxa, valor_taxa, meio_pagamento)
+                 VALUES ($1, $2, $3, 20.00, $4, $5)`,
+                [empresa.id_usuario, transacao.id_transacao, transacao.valor_base, transacao.taxa_plataforma, transacao.meio_pagamento]
+            );
+            await client.query('COMMIT');
+            return res.sendStatus(200);
+        } catch (erro) {
+            await client.query('ROLLBACK').catch(() => {});
+            console.error('Erro ao processar pagamento recebido pelo Asaas:', erro.message);
+            return res.status(500).json({ erro: 'Erro ao atualizar o pagamento notificado.' });
+        } finally {
+            client.release();
+        }
+    }
+
+    if (tipoEvento.startsWith('TRANSFER_')) {
+        const transferencia = evento.transfer || {};
+        const referencia = String(transferencia.externalReference || '');
+        const idTransferencia = String(transferencia.id || '');
+        if (!referencia && !idTransferencia) return res.status(400).json({ erro: 'Evento de transferência sem identificador.' });
+        try {
+            await inicializacaoTabelasExtra;
+            const { rows } = await db.query(
+                `SELECT projeto_id, referencia_externa, valor
+                 FROM REPASSE_FREELANCER
+                 WHERE ($1 <> '' AND referencia_externa = $1)
+                    OR ($2 <> '' AND asaas_transfer_id = $2)
+                 LIMIT 1`,
+                [referencia, idTransferencia]
+            );
+            if (!rows.length) return res.sendStatus(200);
+            const repasse = rows[0];
+            const statusGateway = String(transferencia.status || '').toUpperCase();
+            const statusRepasse = tipoEvento === 'TRANSFER_DONE' || statusGateway === 'DONE'
+                ? 'CONCLUIDO'
+                : (['TRANSFER_FAILED', 'TRANSFER_CANCELLED'].includes(tipoEvento) ||
+                    ['FAILED', 'CANCELLED'].includes(statusGateway)
+                    ? 'FALHOU'
+                    : 'PROCESSANDO');
+            const atualizado = await atualizarResultadoRepasse({
+                projetoId: repasse.projeto_id,
+                status: statusRepasse,
+                idGateway: idTransferencia,
+                referenciaExterna: referencia || repasse.referencia_externa,
+                valor: transferencia.value == null ? repasse.valor : transferencia.value,
+                comprovanteUrl: transferencia.transactionReceiptUrl || null,
+                motivoFalha: transferencia.failReason || null
+            });
+            if (!atualizado) return res.status(409).json({ erro: 'Transferência não corresponde ao repasse registrado.' });
+            await db.query(
+                `INSERT INTO ASAAS_EVENTO_PROCESSADO (evento_id)
+                 VALUES ($1) ON CONFLICT (evento_id) DO NOTHING`,
+                [eventoId]
+            );
+            return res.sendStatus(200);
+        } catch (erro) {
+            console.error('Erro ao processar transferência notificada pelo Asaas:', erro.message);
+            return res.status(500).json({ erro: 'Erro ao atualizar o repasse notificado.' });
+        }
+    }
+
+    return res.sendStatus(200);
+});
+
+app.post('/api/carteira/depositos/:id/confirmar', autenticar, async (req, res) => {
+    const idTransacao = Number(req.params.id);
+    if (!Number.isSafeInteger(idTransacao) || idTransacao < 1) {
+        return res.status(400).json({ erro: 'Transação inválida.' });
+    }
+    const client = await db.connect();
+    try {
+        await inicializacaoTabelasExtra;
+        await client.query('BEGIN');
+
+        if (paymentGateway.obterProvedorAtivo() !== 'sandbox') {
+            await client.query('ROLLBACK');
+            return res.status(403).json({ erro: 'Confirmação manual disponível apenas em modo sandbox. Em produção use o webhook do gateway.' });
+        }
+
+        const usuario = await carregarUsuarioReq(req.idUsuario, client);
+        if (!usuario || usuario.tipo_usuario !== 'CLIENTE') {
+            await client.query('ROLLBACK');
+            return res.status(403).json({ erro: 'Apenas empresas podem confirmar aportes da carteira.' });
+        }
+
+        const { rows } = await client.query(
+            'SELECT * FROM CARTEIRA_TRANSACAO WHERE id_transacao = $1 AND id_usuario = $2 FOR UPDATE',
+            [idTransacao, req.idUsuario]
+        );
+        if (!rows.length) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ erro: 'Transação não encontrada.' });
+        }
+        const t = rows[0];
+        if (!['PIX', 'BOLETO'].includes(String(t.meio_pagamento || '').toUpperCase())) {
+            await client.query('ROLLBACK');
+            return res.status(400).json({ erro: 'Apenas cobranças Pix ou boleto pendentes podem ser simuladas.' });
+        }
+        if (t.status === 'CONCLUIDA') {
+            const cart = await garantirCarteiraEmpresa(req.idUsuario, client);
+            await client.query('COMMIT');
+            return res.json({
+                mensagem: 'Pagamento já confirmado.',
+                carteira: {
+                    saldoDisponivel: Number(cart.saldo_disponivel || 0),
+                    saldoRetido: Number(cart.saldo_retido || 0),
+                    totalAportadoBase: Number(cart.total_aportado_base || 0),
+                    totalTaxasPagas: Number(cart.total_taxas_pagas || 0)
+                }
+            });
+        }
+
+        if (t.status !== 'PENDENTE') {
+            await client.query('ROLLBACK');
+            return res.status(409).json({ erro: 'Esta cobrança não está pendente e não pode ser confirmada.' });
+        }
+
+        await client.query("UPDATE CARTEIRA_TRANSACAO SET status = 'CONCLUIDA' WHERE id_transacao = $1", [idTransacao]);
+        await garantirCarteiraEmpresa(req.idUsuario, client);
+        await client.query(
+            `UPDATE CARTEIRA_EMPRESA
+             SET saldo_disponivel = saldo_disponivel + $1,
+                 total_aportado_base = total_aportado_base + $1,
+                 total_taxas_pagas = total_taxas_pagas + $2,
+                 atualizado_em = CURRENT_TIMESTAMP
+             WHERE id_usuario = $3`,
+            [t.valor_base, t.taxa_plataforma, req.idUsuario]
+        );
+        await client.query(
+            `INSERT INTO RECEITA_PLATAFORMA (id_usuario_empresa, id_transacao, valor_base, percentual_taxa, valor_taxa, meio_pagamento)
+             VALUES ($1, $2, $3, 20.00, $4, $5)`,
+            [req.idUsuario, t.id_transacao, t.valor_base, t.taxa_plataforma, t.meio_pagamento]
+        );
+
+        const cart = await garantirCarteiraEmpresa(req.idUsuario, client);
+        await client.query('COMMIT');
+        return res.json({
+            mensagem: 'Pagamento confirmado e saldo creditado na carteira!',
+            carteira: {
+                saldoDisponivel: Number(cart.saldo_disponivel || 0),
+                saldoRetido: Number(cart.saldo_retido || 0),
+                totalAportadoBase: Number(cart.total_aportado_base || 0),
+                totalTaxasPagas: Number(cart.total_taxas_pagas || 0)
+            }
+        });
+    } catch (erro) {
+        await client.query('ROLLBACK').catch(() => {});
+        console.error('Erro ao confirmar depósito:', erro.message);
+        return res.status(500).json({ erro: 'Erro ao confirmar depósito.' });
+    } finally {
+        client.release();
+    }
+});
+
+// ====================================================================
+// DADOS BANCÁRIOS & RECEBIMENTOS DO FREELANCER
+// ====================================================================
+app.get('/api/freelancer/dados-bancarios', autenticar, async (req, res) => {
+    try {
+        await inicializacaoTabelasExtra;
+        await processarLiberacoesAutomaticas();
+        const usuario = await carregarUsuarioReq(req.idUsuario);
+        if (!usuario || usuario.tipo_usuario !== 'FREELANCER') {
+            return res.status(403).json({ erro: 'Área exclusiva para contas de freelancer.' });
+        }
+        const [{ rows: rowsBanco }, { rows: rowsCust }] = await Promise.all([
+            db.query('SELECT * FROM DADOS_BANCARIOS WHERE id_usuario = $1', [usuario.id_usuario]),
+            db.query(
+                `SELECT c.*, p.dados_json AS projeto_json,
+                        r.status AS repasse_status, r.comprovante_url AS repasse_comprovante_url,
+                        r.motivo_falha AS repasse_motivo_falha
+                 FROM CUSTODIA_PROJETO c
+                 LEFT JOIN PLATAFORMA_PROJETO p ON p.id = c.projeto_id
+                 LEFT JOIN REPASSE_FREELANCER r ON r.projeto_id = c.projeto_id
+                 WHERE c.freelancer_id = $1
+                 ORDER BY c.atualizado_em DESC`,
+                [usuario.id_usuario]
+            )
+        ]);
+        const b = rowsBanco[0] || null;
+        res.json({
+            dadosBancarios: b ? {
+                titularNome: b.titular_nome,
+                titularDocumento: b.titular_documento,
+                banco: b.banco,
+                tipoConta: b.tipo_conta,
+                agencia: b.agencia || '',
+                conta: b.conta || '',
+                pixTipo: b.pix_tipo || '',
+                pixChave: b.pix_chave,
+                atualizadoEm: b.atualizado_em
+            } : null,
+            recebimentos: rowsCust.map(c => {
+                const proj = lerPerfil(c.projeto_json);
+                return {
+                    projetoId: c.projeto_id,
+                    projetoTitulo: proj.titulo || `Projeto #${c.projeto_id}`,
+                    empresa: proj.empresa || 'Empresa',
+                    valorAcordado: Number(c.valor_acordado || 0),
+                    status: c.status,
+                    entregueEm: c.entregue_em,
+                    prazoAprovacaoEm: c.prazo_aprovacao_em,
+                    liberadoEm: c.liberado_em,
+                    tipoLiberacao: c.tipo_liberacao,
+                    repasseStatus: c.repasse_status || null,
+                    comprovanteRepasse: c.repasse_comprovante_url || null,
+                    motivoFalhaRepasse: c.repasse_motivo_falha || null,
+                    dadosBancariosSnapshot: c.dados_bancarios_snapshot ? lerPerfil(c.dados_bancarios_snapshot) : null
+                };
+            })
+        });
+    } catch (erro) {
+        console.error('Erro ao buscar dados bancários:', erro.message);
+        return res.status(500).json({ erro: 'Erro ao carregar dados bancários.' });
+    }
+});
+
+app.put('/api/freelancer/dados-bancarios', autenticar, async (req, res) => {
+    const { titularNome, titularDocumento, banco, tipoConta, agencia, conta, pixTipo, pixChave } = req.body || {};
+    const titular = String(titularNome || '').trim();
+    const doc = String(titularDocumento || '').replace(/\D/g, '').slice(0, 14);
+    const bancoTxt = String(banco || '').trim();
+    const tipoTxt = String(tipoConta || '').trim();
+    const pixTxt = String(pixChave || '').trim();
+
+    if (!titular || doc.length < 11 || !bancoTxt || !tipoTxt || !pixTxt) {
+        return res.status(400).json({ erro: 'Preencha titular, CPF/CNPJ do titular, banco, tipo de conta e chave Pix.' });
+    }
+
+    try {
+        await inicializacaoTabelasExtra;
+        const usuario = await carregarUsuarioReq(req.idUsuario);
+        if (!usuario || usuario.tipo_usuario !== 'FREELANCER') {
+            return res.status(403).json({ erro: 'Apenas freelancers podem cadastrar dados bancários de recebimento.' });
+        }
+
+        const { rows } = await db.query(
+            `INSERT INTO DADOS_BANCARIOS
+             (id_usuario, titular_nome, titular_documento, banco, tipo_conta, agencia, conta, pix_tipo, pix_chave)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+             ON CONFLICT (id_usuario) DO UPDATE SET
+                 titular_nome = EXCLUDED.titular_nome,
+                 titular_documento = EXCLUDED.titular_documento,
+                 banco = EXCLUDED.banco,
+                 tipo_conta = EXCLUDED.tipo_conta,
+                 agencia = EXCLUDED.agencia,
+                 conta = EXCLUDED.conta,
+                 pix_tipo = EXCLUDED.pix_tipo,
+                 pix_chave = EXCLUDED.pix_chave,
+                 atualizado_em = CURRENT_TIMESTAMP
+             RETURNING *`,
+            [
+                usuario.id_usuario,
+                titular.slice(0, 150),
+                doc,
+                bancoTxt.slice(0, 100),
+                tipoTxt.slice(0, 30),
+                String(agencia || '').trim().slice(0, 20),
+                String(conta || '').trim().slice(0, 30),
+                String(pixTipo || '').trim().slice(0, 30),
+                pixTxt.slice(0, 150)
+            ]
+        );
+        const b = rows[0];
+        return res.json({
+            mensagem: 'Dados bancários salvos com sucesso!',
+            dadosBancarios: {
+                titularNome: b.titular_nome,
+                titularDocumento: b.titular_documento,
+                banco: b.banco,
+                tipoConta: b.tipo_conta,
+                agencia: b.agencia || '',
+                conta: b.conta || '',
+                pixTipo: b.pix_tipo || '',
+                pixChave: b.pix_chave,
+                atualizadoEm: b.atualizado_em
+            }
+        });
+    } catch (erro) {
+        console.error('Erro ao salvar dados bancários:', erro.message);
+        return res.status(500).json({ erro: 'Erro ao salvar dados bancários.' });
+    }
+});
+
+// ====================================================================
+// CANAL DE SUPORTE / MEDIAÇÃO COM ENVIO DE IMAGENS (PROVAS)
+// ====================================================================
+const MIME_EXTENSOES = {
+    'image/png': 'png',
+    'image/jpeg': 'jpg',
+    'image/jpg': 'jpg',
+    'image/webp': 'webp',
+    'image/gif': 'gif'
+};
+
+function validarESalvarAnexosSuporte(anexos) {
+    if (!Array.isArray(anexos) || !anexos.length) return [];
+    if (anexos.length > 4) {
+        throw new Error('Envie no máximo 4 imagens de prova por mensagem.');
+    }
+    const salvos = [];
+    for (const item of anexos) {
+        if (!item || typeof item.dataUrl !== 'string') continue;
+        const match = item.dataUrl.match(/^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=]+)$/i);
+        if (!match) {
+            throw new Error('Formato de imagem inválido. Envie PNG, JPG, WEBP ou GIF.');
+        }
+        const mime = match[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].toLowerCase();
+        const ext = MIME_EXTENSOES[mime] || 'png';
+        const buffer = Buffer.from(match[2], 'base64');
+        if (buffer.length > 3 * 1024 * 1024) {
+            throw new Error('Cada imagem de prova deve ter no máximo 3 MB.');
+        }
+        const nomeSeguro = String(item.nome || `prova.${ext}`).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120);
+        const nomeDisco = `suporte_${Date.now()}_${crypto.randomBytes(4).toString('hex')}.${ext}`;
+        const caminhoCompleto = path.join(SUPPORT_UPLOAD_DIR, nomeDisco);
+        try {
+            fs.mkdirSync(SUPPORT_UPLOAD_DIR, { recursive: true });
+            fs.writeFileSync(caminhoCompleto, buffer);
+        } catch (errDisk) {
+            console.warn('Aviso ao gravar anexo em disco (mantendo cópia em banco):', errDisk.message);
+        }
+        salvos.push({
+            nomeArquivo: nomeSeguro,
+            mimeType: mime,
+            tamanhoBytes: buffer.length,
+            caminhoArquivo: nomeDisco,
+            dadosBase64: match[2]
+        });
+    }
+    return salvos;
+}
+
+async function usuarioTemAcessoChamado(chamado, usuario, client = db) {
+    if (!chamado || !usuario) return false;
+    if (ehAdminSuporte(usuario)) return true;
+    if (Number(chamado.id_usuario_abertura) === Number(usuario.id_usuario)) return true;
+    if (chamado.projeto_id) {
+        const [{ rows: rProj }, { rows: rCust }] = await Promise.all([
+            client.query('SELECT dados_json, criador_id FROM PLATAFORMA_PROJETO WHERE id = $1', [String(chamado.projeto_id)]),
+            client.query('SELECT * FROM CUSTODIA_PROJETO WHERE projeto_id = $1', [String(chamado.projeto_id)])
+        ]);
+        if (rProj.length) {
+            const p = lerPerfil(rProj[0].dados_json);
+            if (!p.criadorId && rProj[0].criador_id) p.criadorId = 'db_' + rProj[0].criador_id;
+            const cust = rCust[0] || null;
+            if (usuarioEhDonoProjeto(p, usuario) || usuarioEhFreelancerProjeto(p, usuario, cust)) return true;
+        }
+    }
+    return false;
+}
+
+app.get('/api/suporte/chamados', autenticar, async (req, res) => {
+    try {
+        await inicializacaoTabelasExtra;
+        const usuario = await carregarUsuarioReq(req.idUsuario);
+        if (!usuario) return res.status(401).json({ erro: 'Usuário inválido.' });
+        const admin = ehAdminSuporte(usuario);
+
+        const [{ rows: chamadosRows }, { rows: projetosRows }, { rows: custRows }] = await Promise.all([
+            db.query(
+                `SELECT c.*, u.nome AS usuario_abertura_nome, u.email AS usuario_abertura_email,
+                        (SELECT COUNT(*) FROM SUPORTE_ANEXO a WHERE a.id_chamado = c.id_chamado) AS total_anexos
+                 FROM SUPORTE_CHAMADO c
+                 LEFT JOIN USUARIO u ON u.id_usuario = c.id_usuario_abertura
+                 ORDER BY c.atualizado_em DESC, c.id_chamado DESC`
+            ),
+            db.query('SELECT dados_json, criador_id FROM PLATAFORMA_PROJETO ORDER BY criado_em DESC'),
+            db.query('SELECT * FROM CUSTODIA_PROJETO')
+        ]);
+
+        const mapaCust = new Map(custRows.map(c => [String(c.projeto_id), c]));
+        const projetosUsuario = [];
+        const idsProjetosUsuario = new Set();
+
+        for (const r of projetosRows) {
+            const p = lerPerfil(r.dados_json);
+            if (!p || !p.id) continue;
+            if (!p.criadorId && r.criador_id) p.criadorId = 'db_' + r.criador_id;
+            const cust = mapaCust.get(String(p.id)) || null;
+            if (usuarioEhDonoProjeto(p, usuario) || usuarioEhFreelancerProjeto(p, usuario, cust)) {
+                idsProjetosUsuario.add(String(p.id));
+                projetosUsuario.push({
+                    id: p.id,
+                    titulo: p.titulo,
+                    empresa: p.empresa,
+                    statusContratacao: p.statusContratacao || 'aberto',
+                    custodiaStatus: cust ? cust.status : null
+                });
+            }
+        }
+
+        const visiveis = chamadosRows.filter(c =>
+            admin ||
+            Number(c.id_usuario_abertura) === Number(usuario.id_usuario) ||
+            (c.projeto_id && idsProjetosUsuario.has(String(c.projeto_id)))
+        );
+
+        res.json({
+            admin,
+            chamados: visiveis.map(c => ({
+                id: c.id_chamado,
+                usuarioAberturaId: c.id_usuario_abertura,
+                usuarioAberturaNome: c.usuario_abertura_nome,
+                usuarioAberturaEmail: c.usuario_abertura_email,
+                tipoUsuarioAbertura: c.tipo_usuario_abertura,
+                projetoId: c.projeto_id,
+                categoria: c.categoria,
+                assunto: c.assunto,
+                descricao: c.descricao,
+                status: c.status,
+                resolucao: c.resolucao || '',
+                totalAnexos: Number(c.total_anexos || 0),
+                criadoEm: c.criado_em,
+                atualizadoEm: c.atualizado_em
+            })),
+            projetosUsuario
+        });
+    } catch (erro) {
+        console.error('Erro ao listar chamados:', erro.message);
+        return res.status(500).json({ erro: 'Erro ao listar chamados de suporte.' });
+    }
+});
+
+app.get('/api/suporte/chamados/:id', autenticar, async (req, res) => {
+    const idChamado = Number(req.params.id);
+    if (!Number.isSafeInteger(idChamado) || idChamado < 1) return res.status(400).json({ erro: 'Chamado inválido.' });
+    try {
+        await inicializacaoTabelasExtra;
+        const usuario = await carregarUsuarioReq(req.idUsuario);
+        const { rows: rowsC } = await db.query(
+            `SELECT c.*, u.nome AS usuario_abertura_nome, u.email AS usuario_abertura_email
+             FROM SUPORTE_CHAMADO c
+             LEFT JOIN USUARIO u ON u.id_usuario = c.id_usuario_abertura
+             WHERE c.id_chamado = $1`,
+            [idChamado]
+        );
+        if (!rowsC.length) return res.status(404).json({ erro: 'Chamado não encontrado.' });
+        const chamado = rowsC[0];
+        if (!(await usuarioTemAcessoChamado(chamado, usuario))) {
+            return res.status(403).json({ erro: 'Sem permissão para acessar este chamado.' });
+        }
+
+        const [{ rows: msgs }, { rows: anexos }] = await Promise.all([
+            db.query('SELECT * FROM SUPORTE_MENSAGEM WHERE id_chamado = $1 ORDER BY id_mensagem ASC', [idChamado]),
+            db.query('SELECT id_anexo, id_chamado, id_mensagem, nome_arquivo, mime_type, tamanho_bytes, criado_em FROM SUPORTE_ANEXO WHERE id_chamado = $1 ORDER BY id_anexo ASC', [idChamado])
+        ]);
+
+        let custodia = null;
+        if (chamado.projeto_id) {
+            const { rows: rowsCust } = await db.query(
+                `SELECT c.*, r.status AS repasse_status, r.motivo_falha AS repasse_motivo_falha
+                 FROM CUSTODIA_PROJETO c
+                 LEFT JOIN REPASSE_FREELANCER r ON r.projeto_id = c.projeto_id
+                 WHERE c.projeto_id = $1`,
+                [String(chamado.projeto_id)]
+            );
+            if (rowsCust.length) custodia = formatarCustodiaParaFront(rowsCust[0]);
+        }
+
+        res.json({
+            admin: ehAdminSuporte(usuario),
+            chamado: {
+                id: chamado.id_chamado,
+                usuarioAberturaNome: chamado.usuario_abertura_nome,
+                usuarioAberturaEmail: chamado.usuario_abertura_email,
+                tipoUsuarioAbertura: chamado.tipo_usuario_abertura,
+                projetoId: chamado.projeto_id,
+                categoria: chamado.categoria,
+                assunto: chamado.assunto,
+                descricao: chamado.descricao,
+                status: chamado.status,
+                resolucao: chamado.resolucao || '',
+                criadoEm: chamado.criado_em,
+                atualizadoEm: chamado.atualizado_em
+            },
+            custodia,
+            mensagens: msgs.map(m => ({
+                id: m.id_mensagem,
+                remetenteNome: m.remetente_nome,
+                remetentePapel: m.remetente_papel,
+                mensagem: m.mensagem,
+                criadoEm: m.criado_em,
+                anexos: anexos
+                    .filter(a => Number(a.id_mensagem) === Number(m.id_mensagem))
+                    .map(a => ({
+                        id: a.id_anexo,
+                        nomeArquivo: a.nome_arquivo,
+                        mimeType: a.mime_type,
+                        tamanhoBytes: a.tamanho_bytes,
+                        url: `/api/suporte/anexos/${a.id_anexo}`
+                    }))
+            })),
+            anexos: anexos.map(a => ({
+                id: a.id_anexo,
+                idMensagem: a.id_mensagem,
+                nomeArquivo: a.nome_arquivo,
+                mimeType: a.mime_type,
+                tamanhoBytes: a.tamanho_bytes,
+                url: `/api/suporte/anexos/${a.id_anexo}`
+            }))
+        });
+    } catch (erro) {
+        console.error('Erro ao buscar chamado:', erro.message);
+        return res.status(500).json({ erro: 'Erro ao carregar detalhes do chamado.' });
+    }
+});
+
+app.post('/api/suporte/chamados', autenticar, async (req, res) => {
+    const { categoria, assunto, descricao, projetoId, anexos, abrirDisputa } = req.body || {};
+    const catTxt = String(categoria || '').trim();
+    const assuntoTxt = String(assunto || '').trim();
+    const descTxt = String(descricao || '').trim();
+    const projIdTxt = projetoId ? String(projetoId).trim().slice(0, 80) : null;
+
+    if (!catTxt || !assuntoTxt || !descTxt) {
+        return res.status(400).json({ erro: 'Informe categoria, assunto e descrição do problema.' });
+    }
+
+    let anexosValidados = [];
+    try {
+        anexosValidados = validarESalvarAnexosSuporte(anexos);
+    } catch (errAnexo) {
+        return res.status(400).json({ erro: errAnexo.message });
+    }
+
+    const client = await db.connect();
+    try {
+        await inicializacaoTabelasExtra;
+        await client.query('BEGIN');
+
+        const usuario = await carregarUsuarioReq(req.idUsuario, client);
+        if (!usuario) {
+            await client.query('ROLLBACK');
+            return res.status(401).json({ erro: 'Usuário inválido.' });
+        }
+        const perfilU = lerPerfil(usuario.perfil_json);
+        const nomeUser = perfilU.empresa || perfilU.nome || usuario.nome;
+        const papelUser = ehAdminSuporte(usuario)
+            ? 'SUPORTE_FREELINK'
+            : (usuario.tipo_usuario === 'CLIENTE' ? 'EMPRESA' : 'FREELANCER');
+
+        let projetoRelacionado = null;
+        if (projIdTxt) {
+            const [{ rows: rowsProj }, { rows: rowsCust }] = await Promise.all([
+                client.query('SELECT dados_json, criador_id FROM PLATAFORMA_PROJETO WHERE id = $1 FOR SHARE', [projIdTxt]),
+                client.query('SELECT * FROM CUSTODIA_PROJETO WHERE projeto_id = $1 FOR SHARE', [projIdTxt])
+            ]);
+            if (!rowsProj.length) {
+                await client.query('ROLLBACK');
+                return res.status(404).json({ erro: 'Projeto relacionado não encontrado.' });
+            }
+            projetoRelacionado = lerPerfil(rowsProj[0].dados_json);
+            if (!pHasCreator(projetoRelacionado) && rowsProj[0].criador_id) {
+                projetoRelacionado.criadorId = 'db_' + rowsProj[0].criador_id;
+            }
+            const custodiaRelacionada = rowsCust[0] || null;
+            if (!usuarioEhDonoProjeto(projetoRelacionado, usuario) &&
+                !usuarioEhFreelancerProjeto(projetoRelacionado, usuario, custodiaRelacionada)) {
+                await client.query('ROLLBACK');
+                return res.status(403).json({ erro: 'Você não participa do projeto selecionado.' });
+            }
+        }
+
+        const { rows: rowsCham } = await client.query(
+            `INSERT INTO SUPORTE_CHAMADO (id_usuario_abertura, tipo_usuario_abertura, projeto_id, categoria, assunto, descricao, status)
+             VALUES ($1, $2, $3, $4, $5, $6, 'ABERTO')
+             RETURNING *`,
+            [usuario.id_usuario, usuario.tipo_usuario, projIdTxt, catTxt.slice(0, 80), assuntoTxt.slice(0, 200), descTxt]
+        );
+        const chamado = rowsCham[0];
+
+        const { rows: rowsMsg } = await client.query(
+            `INSERT INTO SUPORTE_MENSAGEM (id_chamado, id_usuario, remetente_nome, remetente_papel, mensagem)
+             VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+            [chamado.id_chamado, usuario.id_usuario, nomeUser, papelUser, descTxt]
+        );
+        const msgInicial = rowsMsg[0];
+
+        for (const a of anexosValidados) {
+            await client.query(
+                `INSERT INTO SUPORTE_ANEXO
+                 (id_chamado, id_mensagem, id_usuario, nome_arquivo, mime_type, tamanho_bytes, caminho_arquivo, dados_base64)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+                [chamado.id_chamado, msgInicial.id_mensagem, usuario.id_usuario, a.nomeArquivo, a.mimeType, a.tamanhoBytes, a.caminhoArquivo, a.dadosBase64]
+            );
+        }
+
+        // Se for disputa em projeto com custódia ativa, bloqueia a liberação automática de 7 dias
+        if (projIdTxt && abrirDisputa === true) {
+            const { rows: rowsProj } = await client.query('SELECT dados_json, criador_id FROM PLATAFORMA_PROJETO WHERE id = $1 FOR UPDATE', [projIdTxt]);
+            const { rows: rowsCust } = await client.query('SELECT * FROM CUSTODIA_PROJETO WHERE projeto_id = $1 FOR UPDATE', [projIdTxt]);
+            if (rowsProj.length && rowsCust.length) {
+                const proj = lerPerfil(rowsProj[0].dados_json);
+                if (!pHasCreator(proj) && rowsProj[0].criador_id) proj.criadorId = 'db_' + rowsProj[0].criador_id;
+                const cust = rowsCust[0];
+                const participa = usuarioEhDonoProjeto(proj, usuario) || usuarioEhFreelancerProjeto(proj, usuario, cust);
+                if (participa && ['EM_CUSTODIA', 'ENTREGUE'].includes(cust.status)) {
+                    await client.query(
+                        `UPDATE CUSTODIA_PROJETO
+                         SET status = 'EM_DISPUTA',
+                             disputa_aberta = TRUE,
+                             disputa_chamado_id = $2,
+                             atualizado_em = CURRENT_TIMESTAMP
+                         WHERE projeto_id = $1`,
+                        [projIdTxt, chamado.id_chamado]
+                    );
+                    proj.entregaStatus = 'EM_DISPUTA';
+                    proj.disputaAberta = true;
+                    proj.disputaChamadoId = chamado.id_chamado;
+                    await client.query(
+                        'UPDATE PLATAFORMA_PROJETO SET dados_json = $1, atualizado_em = CURRENT_TIMESTAMP WHERE id = $2',
+                        [JSON.stringify(proj), projIdTxt]
+                    );
+                    await postarMensagemSistemaSalaProjeto(
+                        projIdTxt,
+                        cust.proposta_id || proj.propostaAceitaId,
+                        `⚠️ Disputa/Suporte #${chamado.id_chamado} aberto por ${nomeUser}. A liberação automática de pagamento foi pausada até mediação da equipe FreeLink.`,
+                        client
+                    );
+                }
+            }
+        }
+
+        await client.query('COMMIT');
+        return res.status(201).json({
+            mensagem: 'Chamado de suporte aberto com sucesso!',
+            chamadoId: chamado.id_chamado
+        });
+    } catch (erro) {
+        await client.query('ROLLBACK').catch(() => {});
+        console.error('Erro ao abrir chamado:', erro.message);
+        return res.status(500).json({ erro: 'Erro ao abrir chamado de suporte.' });
+    } finally {
+        client.release();
+    }
+});
+
+function pHasCreator(proj) {
+    return Boolean(proj && proj.criadorId);
+}
+
+app.post('/api/suporte/chamados/:id/mensagens', autenticar, async (req, res) => {
+    const idChamado = Number(req.params.id);
+    if (!Number.isSafeInteger(idChamado) || idChamado < 1) return res.status(400).json({ erro: 'Chamado inválido.' });
+    const { mensagem, anexos } = req.body || {};
+    const msgTxt = String(mensagem || '').trim();
+    if (!msgTxt && (!Array.isArray(anexos) || !anexos.length)) {
+        return res.status(400).json({ erro: 'Escreva uma mensagem ou anexe uma imagem de prova.' });
+    }
+
+    let anexosValidados = [];
+    try {
+        anexosValidados = validarESalvarAnexosSuporte(anexos);
+    } catch (errAnexo) {
+        return res.status(400).json({ erro: errAnexo.message });
+    }
+
+    const client = await db.connect();
+    try {
+        await inicializacaoTabelasExtra;
+        await client.query('BEGIN');
+
+        const usuario = await carregarUsuarioReq(req.idUsuario, client);
+        const { rows: rowsC } = await client.query('SELECT * FROM SUPORTE_CHAMADO WHERE id_chamado = $1 FOR UPDATE', [idChamado]);
+        if (!rowsC.length) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ erro: 'Chamado não encontrado.' });
+        }
+        const chamado = rowsC[0];
+        if (!(await usuarioTemAcessoChamado(chamado, usuario, client))) {
+            await client.query('ROLLBACK');
+            return res.status(403).json({ erro: 'Sem permissão neste chamado.' });
+        }
+
+        const perfilU = lerPerfil(usuario.perfil_json);
+        const nomeUser = perfilU.empresa || perfilU.nome || usuario.nome;
+        const papel = ehAdminSuporte(usuario)
+            ? 'SUPORTE_FREELINK'
+            : (usuario.tipo_usuario === 'CLIENTE' ? 'EMPRESA' : 'FREELANCER');
+
+        const { rows: rowsMsg } = await client.query(
+            `INSERT INTO SUPORTE_MENSAGEM (id_chamado, id_usuario, remetente_nome, remetente_papel, mensagem)
+             VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+            [idChamado, usuario.id_usuario, nomeUser, papel, msgTxt || '[Imagem de prova anexada]']
+        );
+        const novaMsg = rowsMsg[0];
+
+        for (const a of anexosValidados) {
+            await client.query(
+                `INSERT INTO SUPORTE_ANEXO
+                 (id_chamado, id_mensagem, id_usuario, nome_arquivo, mime_type, tamanho_bytes, caminho_arquivo, dados_base64)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+                [idChamado, novaMsg.id_mensagem, usuario.id_usuario, a.nomeArquivo, a.mimeType, a.tamanhoBytes, a.caminhoArquivo, a.dadosBase64]
+            );
+        }
+
+        const novoStatus = ehAdminSuporte(usuario) && chamado.status === 'ABERTO' ? 'EM_ANALISE' : chamado.status;
+        await client.query('UPDATE SUPORTE_CHAMADO SET status = $1, atualizado_em = CURRENT_TIMESTAMP WHERE id_chamado = $2', [novoStatus, idChamado]);
+
+        await client.query('COMMIT');
+        return res.status(201).json({ mensagem: 'Resposta registrada no chamado.' });
+    } catch (erro) {
+        await client.query('ROLLBACK').catch(() => {});
+        console.error('Erro ao responder chamado:', erro.message);
+        return res.status(500).json({ erro: 'Erro ao responder chamado.' });
+    } finally {
+        client.release();
+    }
+});
+
+app.post('/api/suporte/chamados/:id/resolver', autenticar, async (req, res) => {
+    const idChamado = Number(req.params.id);
+    if (!Number.isSafeInteger(idChamado) || idChamado < 1) return res.status(400).json({ erro: 'Chamado inválido.' });
+    const { acao, resolucao } = req.body || {};
+    const acoesPermitidas = ['ENCERRAR', 'LIBERAR_FREELANCER', 'ESTORNAR_EMPRESA', 'REENVIAR_REPASSE'];
+    const resolucaoTxt = String(resolucao || '').trim();
+    if (!acoesPermitidas.includes(String(acao || ''))) {
+        return res.status(400).json({ erro: 'Informe uma decisão de mediação válida.' });
+    }
+
+    const client = await db.connect();
+    try {
+        await inicializacaoTabelasExtra;
+        await client.query('BEGIN');
+
+        const usuario = await carregarUsuarioReq(req.idUsuario, client);
+        if (!ehAdminSuporte(usuario)) {
+            await client.query('ROLLBACK');
+            return res.status(403).json({ erro: 'Apenas a moderação FreeLink pode encerrar/mediar disputas.' });
+        }
+
+        const { rows: rowsC } = await client.query('SELECT * FROM SUPORTE_CHAMADO WHERE id_chamado = $1 FOR UPDATE', [idChamado]);
+        if (!rowsC.length) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ erro: 'Chamado não encontrado.' });
+        }
+        const chamado = rowsC[0];
+
+        if (!chamado.projeto_id && acao !== 'ENCERRAR') {
+            await client.query('ROLLBACK');
+            return res.status(400).json({ erro: 'A decisão financeira exige um projeto relacionado ao chamado.' });
+        }
+
+        let repasseAguardandoConfirmacao = false;
+        let repasseReenviado = false;
+        let repasseAuditoria = '';
+        if (chamado.projeto_id && acao === 'LIBERAR_FREELANCER') {
+            const { rows: rowsCust } = await client.query(
+                'SELECT * FROM CUSTODIA_PROJETO WHERE projeto_id = $1 FOR UPDATE',
+                [String(chamado.projeto_id)]
+            );
+            if (!rowsCust.length || rowsCust[0].status !== 'EM_DISPUTA' || !rowsCust[0].entregue_em) {
+                await client.query('ROLLBACK');
+                return res.status(409).json({ erro: 'Só é possível liberar pagamento de uma entrega registrada que está em disputa.' });
+            }
+            await liberarCustodiaProjeto({
+                projetoId: chamado.projeto_id,
+                tipoLiberacao: 'MEDIACAO_SUPORTE',
+                usuarioDisparo: usuario,
+                client
+            });
+            repasseAguardandoConfirmacao = true;
+        } else if (chamado.projeto_id && acao === 'REENVIAR_REPASSE') {
+            if (paymentGateway.obterProvedorAtivo() !== 'asaas') {
+                await client.query('ROLLBACK');
+                return res.status(409).json({ erro: 'Configure o Asaas como provedor ativo antes de autorizar uma nova tentativa de repasse.' });
+            }
+            if (!resolucaoTxt) {
+                await client.query('ROLLBACK');
+                return res.status(400).json({ erro: 'Registre que a transferência anterior foi verificada no Asaas antes de autorizar outra tentativa.' });
+            }
+            const { rows: rowsCust } = await client.query(
+                'SELECT * FROM CUSTODIA_PROJETO WHERE projeto_id = $1 FOR UPDATE',
+                [String(chamado.projeto_id)]
+            );
+            const { rows: rowsRepasse } = await client.query(
+                'SELECT * FROM REPASSE_FREELANCER WHERE projeto_id = $1 FOR UPDATE',
+                [String(chamado.projeto_id)]
+            );
+            if (!rowsCust.length || !rowsRepasse.length ||
+                !['REPASSE_PENDENTE', 'REPASSE_FALHOU'].includes(rowsCust[0].status) ||
+                !['FALHOU', 'RECONCILIAR'].includes(rowsRepasse[0].status)) {
+                await client.query('ROLLBACK');
+                return res.status(409).json({ erro: 'Só é possível tentar novamente um repasse falho ou em reconciliação, após verificar seu estado no Asaas.' });
+            }
+            const repasseAnterior = rowsRepasse[0];
+            const novaReferencia = `freelink-projeto-${String(chamado.projeto_id).slice(0, 80)}-r${crypto.randomBytes(5).toString('hex')}`;
+            repasseAuditoria = ` Tentativa anterior: referência ${repasseAnterior.referencia_externa}${repasseAnterior.asaas_transfer_id ? `, transferência ${repasseAnterior.asaas_transfer_id}` : ''}.`;
+            await client.query(
+                `UPDATE REPASSE_FREELANCER
+                 SET status = 'PENDENTE', motivo_falha = NULL, tentativa_em = NULL,
+                     asaas_transfer_id = NULL, referencia_externa = $2,
+                     atualizado_em = CURRENT_TIMESTAMP
+                 WHERE projeto_id = $1`,
+                [String(chamado.projeto_id), novaReferencia]
+            );
+            await client.query(
+                `UPDATE CUSTODIA_PROJETO
+                 SET status = 'REPASSE_PENDENTE', atualizado_em = CURRENT_TIMESTAMP
+                 WHERE projeto_id = $1`,
+                [String(chamado.projeto_id)]
+            );
+            const { rows: rowsProj } = await client.query(
+                'SELECT dados_json FROM PLATAFORMA_PROJETO WHERE id = $1 FOR UPDATE',
+                [String(chamado.projeto_id)]
+            );
+            if (rowsProj.length) {
+                const projeto = lerPerfil(rowsProj[0].dados_json);
+                projeto.pagamentoStatus = 'REPASSE_PENDENTE';
+                projeto.repasseStatus = 'PENDENTE';
+                await client.query(
+                    'UPDATE PLATAFORMA_PROJETO SET dados_json = $1, atualizado_em = CURRENT_TIMESTAMP WHERE id = $2',
+                    [JSON.stringify(projeto), String(chamado.projeto_id)]
+                );
+            }
+            repasseReenviado = true;
+        } else if (chamado.projeto_id && acao === 'ESTORNAR_EMPRESA') {
+            const { rows: rowsCust } = await client.query('SELECT * FROM CUSTODIA_PROJETO WHERE projeto_id = $1 FOR UPDATE', [String(chamado.projeto_id)]);
+            if (!rowsCust.length || rowsCust[0].status !== 'EM_DISPUTA') {
+                await client.query('ROLLBACK');
+                return res.status(409).json({ erro: 'Só é possível estornar um projeto com disputa aberta.' });
+            }
+            if (rowsCust.length && ['EM_CUSTODIA', 'ENTREGUE', 'EM_DISPUTA'].includes(rowsCust[0].status)) {
+                const cust = rowsCust[0];
+                const valorEstorno = paymentGateway.arredondarMoeda(cust.valor_acordado || cust.valor_orcamento_retido || 0);
+                await garantirCarteiraEmpresa(cust.empresa_id, client);
+                await client.query(
+                    `UPDATE CARTEIRA_EMPRESA
+                     SET saldo_retido = GREATEST(0, saldo_retido - $1),
+                         saldo_disponivel = saldo_disponivel + $1,
+                         atualizado_em = CURRENT_TIMESTAMP
+                     WHERE id_usuario = $2`,
+                    [valorEstorno, cust.empresa_id]
+                );
+                await client.query(
+                    `INSERT INTO CARTEIRA_TRANSACAO
+                     (id_usuario, projeto_id, tipo, meio_pagamento, valor_base, taxa_plataforma, valor_total, status, detalhes_json)
+                     VALUES ($1, $2, 'ESTORNO_DISPUTA', 'CARTEIRA_INTERNA', $3, 0, $3, 'CONCLUIDA', $4)`,
+                    [cust.empresa_id, String(chamado.projeto_id), valorEstorno, JSON.stringify({ chamadoId: idChamado, resolucao: resolucaoTxt })]
+                );
+                await client.query(
+                    `UPDATE CUSTODIA_PROJETO SET status = 'ESTORNADO', disputa_aberta = FALSE, atualizado_em = CURRENT_TIMESTAMP WHERE projeto_id = $1`,
+                    [String(chamado.projeto_id)]
+                );
+                const { rows: rProj } = await client.query('SELECT dados_json FROM PLATAFORMA_PROJETO WHERE id = $1 FOR UPDATE', [String(chamado.projeto_id)]);
+                if (rProj.length) {
+                    const p = lerPerfil(rProj[0].dados_json);
+                    p.statusContratacao = 'concluido';
+                    p.entregaStatus = 'ESTORNADO';
+                    p.pagamentoStatus = 'ESTORNADO';
+                    await client.query('UPDATE PLATAFORMA_PROJETO SET dados_json = $1, atualizado_em = CURRENT_TIMESTAMP WHERE id = $2', [JSON.stringify(p), String(chamado.projeto_id)]);
+                }
+            }
+        } else if (chamado.projeto_id && acao === 'ENCERRAR') {
+            const { rows: rowsCust } = await client.query(
+                'SELECT status FROM CUSTODIA_PROJETO WHERE projeto_id = $1 FOR UPDATE',
+                [String(chamado.projeto_id)]
+            );
+            if (rowsCust.length && rowsCust[0].status === 'EM_DISPUTA') {
+                await client.query('ROLLBACK');
+                return res.status(409).json({ erro: 'A disputa precisa ser resolvida com liberação ou estorno antes de encerrar o chamado.' });
+            }
+        }
+
+        const statusChamado = repasseAguardandoConfirmacao || repasseReenviado ? 'EM_ANALISE' : 'RESOLVIDO';
+        const resolucaoChamado = repasseAguardandoConfirmacao || repasseReenviado
+            ? null
+            : (resolucaoTxt || 'Resolvido pela equipe FreeLink.');
+        await client.query(
+            `UPDATE SUPORTE_CHAMADO
+             SET status = $2, resolucao = $3, atualizado_em = CURRENT_TIMESTAMP
+             WHERE id_chamado = $1`,
+            [idChamado, statusChamado, resolucaoChamado]
+        );
+        if (resolucaoTxt || repasseAguardandoConfirmacao || repasseReenviado) {
+            const mensagemSuporte = repasseAguardandoConfirmacao
+                ? `Decisão da mediação registrada. O repasse Pix está aguardando confirmação do Asaas.${resolucaoTxt ? ` ${resolucaoTxt}` : ''}`
+                : (repasseReenviado
+                    ? `A moderação verificou a transferência anterior no Asaas e autorizou uma nova tentativa.${repasseAuditoria}${resolucaoTxt ? ` ${resolucaoTxt}` : ''}`
+                    : `Resolução oficial: ${resolucaoTxt}`);
+            await client.query(
+                `INSERT INTO SUPORTE_MENSAGEM (id_chamado, id_usuario, remetente_nome, remetente_papel, mensagem)
+                 VALUES ($1, $2, 'Suporte FreeLink', 'SUPORTE_FREELINK', $3)`,
+                [idChamado, usuario.id_usuario, mensagemSuporte]
+            );
+        }
+
+        await client.query('COMMIT');
+        if (repasseReenviado) setImmediate(processarRepassesPendentes);
+        return res.json({
+            mensagem: repasseAguardandoConfirmacao
+                ? 'Decisão registrada. O chamado permanecerá em análise até a confirmação do repasse.'
+                : (repasseReenviado ? 'Nova tentativa autorizada; o repasse será processado.' : 'Chamado resolvido com sucesso!')
+        });
+    } catch (erro) {
+        await client.query('ROLLBACK').catch(() => {});
+        console.error('Erro ao resolver chamado:', erro.message);
+        if (/Asaas como provedor ativo|chave Pix válida/.test(erro.message)) {
+            return res.status(409).json({ erro: erro.message });
+        }
+        return res.status(500).json({ erro: 'Erro ao resolver chamado.' });
+    } finally {
+        client.release();
+    }
+});
+
+app.get('/api/suporte/anexos/:id', autenticar, async (req, res) => {
+    const idAnexo = Number(req.params.id);
+    if (!Number.isSafeInteger(idAnexo) || idAnexo < 1) return res.status(400).send('Anexo inválido');
+    try {
+        await inicializacaoTabelasExtra;
+        const usuario = await carregarUsuarioReq(req.idUsuario);
+        const { rows } = await db.query(
+            `SELECT a.*, c.id_usuario_abertura, c.projeto_id
+             FROM SUPORTE_ANEXO a
+             JOIN SUPORTE_CHAMADO c ON c.id_chamado = a.id_chamado
+             WHERE a.id_anexo = $1`,
+            [idAnexo]
+        );
+        if (!rows.length) return res.status(404).send('Anexo não encontrado');
+        const anexo = rows[0];
+        if (!(await usuarioTemAcessoChamado(anexo, usuario))) {
+            return res.status(403).send('Sem permissão');
+        }
+        res.setHeader('Content-Type', anexo.mime_type || 'image/png');
+        res.setHeader('Cache-Control', 'private, max-age=3600');
+        if (anexo.caminho_arquivo) {
+            const caminho = path.join(SUPPORT_UPLOAD_DIR, path.basename(anexo.caminho_arquivo));
+            if (fs.existsSync(caminho)) {
+                return res.sendFile(caminho);
+            }
+        }
+        if (anexo.dados_base64) {
+            return res.send(Buffer.from(anexo.dados_base64, 'base64'));
+        }
+        return res.status(404).send('Arquivo não disponível');
+    } catch (erro) {
+        return res.status(500).send('Erro ao ler anexo');
+    }
+});
+
+// ====================================================================
+// CHAT DE CONVERSA REAL NO POSTGRESQL + TABELAS EXTRAS
 // ====================================================================
 async function garantirTabelasExtra() {
     const comandos = [
@@ -669,13 +3416,164 @@ async function garantirTabelasExtra() {
                 USING criado_em AT TIME ZONE current_setting('TIMEZONE');
             END IF;
         END $$`,
-        `CREATE INDEX IF NOT EXISTS idx_chat_sala ON CHAT_MENSAGEM (id_sala, id_mensagem)`
+        `CREATE INDEX IF NOT EXISTS idx_chat_sala ON CHAT_MENSAGEM (id_sala, id_mensagem)`,
+        `CREATE TABLE IF NOT EXISTS CARTEIRA_EMPRESA (
+            id_carteira SERIAL PRIMARY KEY,
+            id_usuario INT UNIQUE NOT NULL REFERENCES USUARIO(id_usuario) ON DELETE CASCADE,
+            saldo_disponivel DECIMAL(12,2) NOT NULL DEFAULT 0.00 CHECK (saldo_disponivel >= 0),
+            saldo_retido DECIMAL(12,2) NOT NULL DEFAULT 0.00 CHECK (saldo_retido >= 0),
+            total_aportado_base DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+            total_taxas_pagas DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+            atualizado_em TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+        )`,
+        `CREATE TABLE IF NOT EXISTS CARTEIRA_TRANSACAO (
+            id_transacao SERIAL PRIMARY KEY,
+            id_usuario INT NOT NULL REFERENCES USUARIO(id_usuario) ON DELETE CASCADE,
+            projeto_id VARCHAR(80),
+            tipo VARCHAR(40) NOT NULL CHECK (tipo IN (
+                'DEPOSITO', 'RETENCAO_PROJETO', 'AJUSTE_PROJETO_RETORNO',
+                'AJUSTE_PROJETO_ADICIONAL', 'LIBERACAO_FREELANCER',
+                'LIBERACAO_AUTOMATICA_7_DIAS', 'ESTORNO_PROJETO', 'ESTORNO_DISPUTA'
+            )),
+            meio_pagamento VARCHAR(40),
+            valor_base DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+            taxa_plataforma DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+            valor_total DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+            status VARCHAR(30) NOT NULL DEFAULT 'CONCLUIDA',
+            referencia_externa VARCHAR(120),
+            detalhes_json TEXT,
+            criado_em TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_carteira_transacao_usuario ON CARTEIRA_TRANSACAO (id_usuario, id_transacao DESC)`,
+        `CREATE TABLE IF NOT EXISTS RECEITA_PLATAFORMA (
+            id_receita SERIAL PRIMARY KEY,
+            id_usuario_empresa INT NOT NULL REFERENCES USUARIO(id_usuario) ON DELETE CASCADE,
+            id_transacao INT REFERENCES CARTEIRA_TRANSACAO(id_transacao) ON DELETE SET NULL,
+            projeto_id VARCHAR(80),
+            valor_base DECIMAL(12,2) NOT NULL,
+            percentual_taxa DECIMAL(5,2) NOT NULL DEFAULT 20.00,
+            valor_taxa DECIMAL(12,2) NOT NULL,
+            meio_pagamento VARCHAR(40),
+            criado_em TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+        )`,
+        `CREATE TABLE IF NOT EXISTS CUSTODIA_PROJETO (
+            projeto_id VARCHAR(80) PRIMARY KEY,
+            empresa_id INT NOT NULL REFERENCES USUARIO(id_usuario) ON DELETE CASCADE,
+            freelancer_id INT REFERENCES USUARIO(id_usuario) ON DELETE SET NULL,
+            proposta_id VARCHAR(80),
+            valor_orcamento_retido DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+            valor_acordado DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+            status VARCHAR(30) NOT NULL DEFAULT 'ORCAMENTO_RETIDO' CHECK (status IN (
+                'ORCAMENTO_RETIDO', 'EM_CUSTODIA', 'ENTREGUE', 'EM_DISPUTA',
+                'REPASSE_PENDENTE', 'REPASSE_FALHOU', 'LIBERADO', 'ESTORNADO'
+            )),
+            nota_entrega TEXT,
+            link_entrega VARCHAR(500),
+            entregue_em TIMESTAMPTZ,
+            prazo_aprovacao_em TIMESTAMPTZ,
+            disputa_aberta BOOLEAN NOT NULL DEFAULT FALSE,
+            disputa_chamado_id INT,
+            liberado_em TIMESTAMPTZ,
+            tipo_liberacao VARCHAR(40),
+            dados_bancarios_snapshot TEXT,
+            atualizado_em TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+        )`,
+        `ALTER TABLE CUSTODIA_PROJETO DROP CONSTRAINT IF EXISTS custodia_projeto_status_check`,
+        `ALTER TABLE CUSTODIA_PROJETO ADD CONSTRAINT custodia_projeto_status_check CHECK (status IN (
+            'ORCAMENTO_RETIDO', 'EM_CUSTODIA', 'ENTREGUE', 'EM_DISPUTA',
+            'REPASSE_PENDENTE', 'REPASSE_FALHOU', 'LIBERADO', 'ESTORNADO'
+        ))`,
+        `CREATE INDEX IF NOT EXISTS idx_custodia_prazo ON CUSTODIA_PROJETO (status, disputa_aberta, prazo_aprovacao_em)`,
+        `CREATE TABLE IF NOT EXISTS REPASSE_FREELANCER (
+            projeto_id VARCHAR(80) PRIMARY KEY REFERENCES CUSTODIA_PROJETO(projeto_id) ON DELETE CASCADE,
+            freelancer_id INT NOT NULL REFERENCES USUARIO(id_usuario) ON DELETE CASCADE,
+            valor DECIMAL(12,2) NOT NULL CHECK (valor > 0),
+            status VARCHAR(24) NOT NULL DEFAULT 'PENDENTE' CHECK (status IN (
+                'PENDENTE', 'ENVIANDO', 'PROCESSANDO', 'CONCLUIDO', 'FALHOU', 'RECONCILIAR'
+            )),
+            asaas_transfer_id VARCHAR(80) UNIQUE,
+            referencia_externa VARCHAR(120) NOT NULL UNIQUE,
+            dados_bancarios_snapshot TEXT NOT NULL,
+            motivo_falha TEXT,
+            comprovante_url TEXT,
+            tentativa_em TIMESTAMPTZ,
+            criado_em TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+            atualizado_em TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+        )`,
+        `CREATE TABLE IF NOT EXISTS ASAAS_EVENTO_PROCESSADO (
+            evento_id VARCHAR(180) PRIMARY KEY,
+            processado_em TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )`,
+        `CREATE TABLE IF NOT EXISTS DADOS_BANCARIOS (
+            id_dados_bancarios SERIAL PRIMARY KEY,
+            id_usuario INT UNIQUE NOT NULL REFERENCES USUARIO(id_usuario) ON DELETE CASCADE,
+            titular_nome VARCHAR(150) NOT NULL,
+            titular_documento VARCHAR(20) NOT NULL,
+            banco VARCHAR(100) NOT NULL,
+            tipo_conta VARCHAR(30) NOT NULL,
+            agencia VARCHAR(20),
+            conta VARCHAR(30),
+            pix_tipo VARCHAR(30),
+            pix_chave VARCHAR(150) NOT NULL,
+            atualizado_em TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+        )`,
+        `CREATE TABLE IF NOT EXISTS SUPORTE_CHAMADO (
+            id_chamado SERIAL PRIMARY KEY,
+            id_usuario_abertura INT NOT NULL REFERENCES USUARIO(id_usuario) ON DELETE CASCADE,
+            tipo_usuario_abertura VARCHAR(20) NOT NULL,
+            projeto_id VARCHAR(80),
+            categoria VARCHAR(80) NOT NULL,
+            assunto VARCHAR(200) NOT NULL,
+            descricao TEXT NOT NULL,
+            status VARCHAR(30) NOT NULL DEFAULT 'ABERTO' CHECK (status IN ('ABERTO', 'EM_ANALISE', 'RESOLVIDO', 'ENCERRADO')),
+            resolucao TEXT,
+            criado_em TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+            atualizado_em TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_suporte_chamado_usuario ON SUPORTE_CHAMADO (id_usuario_abertura, id_chamado DESC)`,
+        `CREATE TABLE IF NOT EXISTS SUPORTE_MENSAGEM (
+            id_mensagem SERIAL PRIMARY KEY,
+            id_chamado INT NOT NULL REFERENCES SUPORTE_CHAMADO(id_chamado) ON DELETE CASCADE,
+            id_usuario INT REFERENCES USUARIO(id_usuario) ON DELETE SET NULL,
+            remetente_nome VARCHAR(150) NOT NULL,
+            remetente_papel VARCHAR(30) NOT NULL,
+            mensagem TEXT NOT NULL,
+            criado_em TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+        )`,
+        `CREATE TABLE IF NOT EXISTS SUPORTE_ANEXO (
+            id_anexo SERIAL PRIMARY KEY,
+            id_chamado INT NOT NULL REFERENCES SUPORTE_CHAMADO(id_chamado) ON DELETE CASCADE,
+            id_mensagem INT REFERENCES SUPORTE_MENSAGEM(id_mensagem) ON DELETE CASCADE,
+            id_usuario INT NOT NULL REFERENCES USUARIO(id_usuario) ON DELETE CASCADE,
+            nome_arquivo VARCHAR(255) NOT NULL,
+            mime_type VARCHAR(80) NOT NULL,
+            tamanho_bytes INT NOT NULL,
+            caminho_arquivo VARCHAR(255),
+            dados_base64 TEXT,
+            criado_em TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+        )`,
+        `CREATE TABLE IF NOT EXISTS AVALIACAO_PLATAFORMA (
+            id_avaliacao VARCHAR(80) PRIMARY KEY,
+            projeto_id VARCHAR(80) NOT NULL,
+            projeto_titulo VARCHAR(200),
+            avaliador_id INT REFERENCES USUARIO(id_usuario) ON DELETE SET NULL,
+            avaliador_nome VARCHAR(150) NOT NULL,
+            avaliado_id INT REFERENCES USUARIO(id_usuario) ON DELETE SET NULL,
+            avaliado_email VARCHAR(150),
+            papel_avaliador VARCHAR(20) NOT NULL CHECK (papel_avaliador IN ('contratante', 'freelancer')),
+            estrelas SMALLINT NOT NULL CHECK (estrelas >= 1 AND estrelas <= 5),
+            comentario TEXT NOT NULL,
+            tags_json TEXT,
+            criado_em TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_avaliacao_avaliado ON AVALIACAO_PLATAFORMA (avaliado_id, avaliado_email)`
     ];
     for (const sql of comandos) {
         try {
             await db.query(sql);
         } catch (err) {
             console.error('Erro ao criar tabela/trigger auxiliar:', err.message);
+            throw err;
         }
     }
     await semearUsuariosDemo();
@@ -726,12 +3624,20 @@ async function semearUsuariosDemo() {
             tipo: 'CLIENTE',
             perfil: {
                 nome: 'Admin FreeLink',
-                especialidade: 'Gestor de Projetos',
+                empresa: 'FreeLink Intermediação',
+                razaoSocial: 'FreeLink Tecnologia e Intermediação Ltda.',
+                tipoPessoa: 'PJ',
+                setor: 'Plataforma & Mediação Digital',
+                porte: 'Pequena (10 a 49 func.)',
+                orcamentoMedio: 'R$ 2.000 a R$ 5.000',
+                responsavel: 'Equipe Administrativa FreeLink',
+                cargoResponsavel: 'Administrador da Plataforma',
+                especialidade: 'Empresa · Plataforma & Mediação Digital',
                 localizacao: 'São Paulo - SP',
-                disponibilidade: 'Tempo Integral',
-                tempoResposta: '< 1 hora',
-                bio: 'Administrador da plataforma e gestor de demandas corporativas.',
-                habilidades: 'Gestão Ágil, Scrum, Liderança de Equipes'
+                modeloTrabalho: 'Remoto / Híbrido',
+                sobreEmpresa: 'Equipe gestora e mediadora da plataforma FreeLink, garantindo segurança nas contratações e mediação imparcial.',
+                bio: 'Equipe gestora e mediadora da plataforma FreeLink, garantindo segurança nas contratações e mediação imparcial.',
+                servicosContratados: 'Desenvolvimento Web, Segurança da Informação, Suporte Técnico, Design UI/UX'
             }
         },
         {
@@ -741,12 +3647,23 @@ async function semearUsuariosDemo() {
             tipo: 'CLIENTE',
             perfil: {
                 nome: 'TechStart Soluções',
-                especialidade: 'Empresa de Tecnologia & Inovação',
+                empresa: 'TechStart Soluções',
+                razaoSocial: 'TechStart Soluções Digitais Ltda.',
+                tipoPessoa: 'PJ',
+                setor: 'Tecnologia & SaaS',
+                porte: 'Pequena (10 a 49 func.)',
+                orcamentoMedio: 'R$ 2.000 a R$ 5.000',
+                responsavel: 'Mariana Costa',
+                cargoResponsavel: 'Head de Produto',
+                dataFundacao: '2021-04-12',
+                telefoneComercial: '(11) 3456-7890',
+                site: 'https://techstart.com.br',
+                modeloTrabalho: 'Remoto',
+                especialidade: 'Empresa · Tecnologia & SaaS',
                 localizacao: 'São Paulo - SP',
-                disponibilidade: 'Horário Comercial',
-                tempoResposta: '< 1 hora',
-                bio: 'Startup em rápido crescimento focada em soluções SaaS e inteligência digital para empresas.',
-                habilidades: 'Gestão de Projetos, Inovação, SaaS, Metodologias Ágeis'
+                sobreEmpresa: 'Startup em rápido crescimento focada em soluções SaaS e inteligência digital para pequenas e médias empresas.',
+                bio: 'Startup em rápido crescimento focada em soluções SaaS e inteligência digital para pequenas e médias empresas.',
+                servicosContratados: 'Desenvolvimento Front-End, UI/UX Design, Copywriting, Integração de APIs'
             }
         }
     ];

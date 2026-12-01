@@ -1,10 +1,10 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>FreeLink | Publicar Novo Projeto</title>
-  <link rel="stylesheet" href="../css/Style.css?v=11">
+  <link rel="stylesheet" href="../css/Style.css?v=12">
   <link rel="stylesheet" href="../css/login.css">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 </head>
@@ -18,7 +18,9 @@
     </div>
     <nav class="nav-links">
       <a href="index.html">Início</a>
-      <a href="postar-trabalho.html" class="active">Postar Projeto</a>
+      <a href="postar-trabalho.html" class="active" data-company-only>Postar Projeto</a>
+      <a href="carteira.html" data-company-only>Carteira</a>
+      <a href="suporte.html">Suporte</a>
       <a href="perfil.html">Meu Perfil</a>
       <a href="configuracoes.html">Configurações</a>
     </nav>
@@ -140,6 +142,35 @@
           </div>
         </label>
 
+        <!-- Resumo Financeiro da Carteira & Taxa FreeLink (20%) -->
+        <div class="wallet-fee-breakdown" id="postar-resumo-financeiro">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px;">
+            <strong style="font-size: 13.5px; color: var(--text-heading);"><i class="fa-solid fa-wallet" style="color: var(--primary-color);"></i> Carteira Digital &amp; Garantia FreeLink</strong>
+            <button type="button" id="btn-abrir-deposito-postar" class="settings-button settings-button-secondary" style="padding: 6px 12px; font-size: 12px;">
+              <i class="fa-solid fa-plus"></i> Adicionar Saldo (Pix / Cartão / Boleto)
+            </button>
+          </div>
+          <div class="wallet-fee-row">
+            <span>Saldo disponível na carteira:</span>
+            <strong id="postar-saldo-disponivel">Carregando...</strong>
+          </div>
+          <div class="wallet-fee-row">
+            <span>Valor base do projeto (retido ao publicar):</span>
+            <strong id="postar-valor-base">R$ 0,00</strong>
+          </div>
+          <div class="wallet-fee-row">
+            <span>Taxa de intermediação FreeLink (20% sobre aporte):</span>
+            <strong id="postar-taxa-freelink" style="color: #d97706;">R$ 0,00</strong>
+          </div>
+          <div class="wallet-fee-row total">
+            <span>Total equivalente do aporte (Base + 20%):</span>
+            <span id="postar-valor-total" style="color: var(--primary-color);">R$ 0,00</span>
+          </div>
+          <small style="display: block; margin-top: 8px; color: var(--text-muted); font-size: 12px; line-height: 1.45;">
+            O pagamento ao freelancer só é liberado após a entrega e aprovação da empresa, ou automaticamente após 7 dias sem contestação/disputa.
+          </small>
+        </div>
+
         <!-- Botão de Ação -->
         <button type="submit" class="login-btn" style="display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 8px;">
           <i class="fa-solid fa-paper-plane"></i> Publicar Projeto Agora
@@ -154,6 +185,6 @@
   </div>
 
   <script src="../js/chat-moderacao.js?v=1"></script>
-  <script src="../js/main.js?v=19"></script>
+  <script src="../js/main.js?v=20"></script>
 </body>
 </html>
