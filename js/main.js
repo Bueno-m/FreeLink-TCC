@@ -60,7 +60,7 @@ const USUARIOS_SEED = [
     foto: "",
     especialidade: "Desenvolvedor Front-End & UI/UX",
     localizacao: "São Paulo - SP (Remoto)",
-    taxaHoraria: "85,00",
+    valorDiaria: "400,00",
     disponibilidade: "30-40 horas/semana",
     tempoResposta: "< 1 hora",
     bio: "Desenvolvedor Front-End especializado na criação de interfaces web modernas, responsivas e de alta conversão. Ampla experiência em HTML5 semântico, CSS3 e JavaScript Vanilla de alta performance.",
@@ -99,7 +99,7 @@ const USUARIOS_SEED = [
     foto: "",
     especialidade: "Desenvolvedor Full Stack & Mobile",
     localizacao: "Brasil (Remoto)",
-    taxaHoraria: "70,00",
+    valorDiaria: "350,00",
     disponibilidade: "20-30 horas/semana",
     tempoResposta: "< 2 horas",
     bio: "Estudante e entusiasta de tecnologia focado em desenvolvimento web moderno, modular e acessível. Comprometido com padrões web limpos e soluções práticas.",
@@ -129,7 +129,7 @@ const USUARIOS_SEED = [
     foto: "",
     especialidade: "Gestor de Projetos",
     localizacao: "São Paulo - SP",
-    taxaHoraria: "",
+    valorDiaria: "",
     disponibilidade: "Tempo Integral",
     tempoResposta: "< 1 hora",
     bio: "Administrador da plataforma e gestor de demandas corporativas.",
@@ -145,7 +145,7 @@ const USUARIOS_SEED = [
     foto: "",
     especialidade: "Empresa de Tecnologia & Inovação",
     localizacao: "São Paulo - SP",
-    taxaHoraria: "",
+    valorDiaria: "",
     disponibilidade: "Horário Comercial",
     tempoResposta: "< 1 hora",
     bio: "Startup em rápido crescimento focada em soluções SaaS e inteligência digital para empresas.",
@@ -435,7 +435,10 @@ function obterUsuarios() {
         // Enriquecer dados de perfil se faltar bio, habilidades ou avaliações
         if (!list[idx].bio && seedUser.bio) {
           list[idx].bio = seedUser.bio;
-          list[idx].taxaHoraria = list[idx].taxaHoraria || seedUser.taxaHoraria;
+          // Não reutiliza uma taxa horária antiga como valor por dia.
+          if (!list[idx].valorDiaria && !list[idx].taxaHoraria && seedUser.valorDiaria) {
+            list[idx].valorDiaria = seedUser.valorDiaria;
+          }
           list[idx].disponibilidade = list[idx].disponibilidade || seedUser.disponibilidade;
           list[idx].tempoResposta = list[idx].tempoResposta || seedUser.tempoResposta;
           list[idx].localizacao = list[idx].localizacao || seedUser.localizacao;
@@ -456,6 +459,16 @@ function obterUsuarios() {
   } catch (e) {
     return USUARIOS_SEED;
   }
+}
+
+function formatarValorDiaria(valor, valorVazio = '-') {
+  const texto = String(valor == null ? '' : valor).trim();
+  if (!texto) return valorVazio;
+  if (/^a combinar$/i.test(texto)) return 'A combinar';
+
+  const semUnidade = texto.replace(/\s*\/\s*(?:h|hora|horas|dia|diária|diárias|diario|diarios)$/i, '');
+  const comMoeda = /^R\$\s*/i.test(semUnidade) ? semUnidade : `R$ ${semUnidade}`;
+  return `${comMoeda}/dia`;
 }
 
 // Remove chaves legadas duplicadas e imagens base64 pesadas caso o localStorage atinja o limite de 5 MB
@@ -1752,7 +1765,7 @@ function configurarRegistro() {
         cpf: cpf,
         especialidade: val('reg-area'),
         nivelExperiencia: val('reg-nivel'),
-        taxaHoraria: Number(val('reg-valor-hora')).toLocaleString('pt-BR', { minimumFractionDigits: 2 }),
+        valorDiaria: Number(val('reg-valor-diaria')).toLocaleString('pt-BR', { minimumFractionDigits: 2 }),
         habilidades: val('reg-habilidades'),
         disponibilidade: val('reg-disponibilidade'),
         portfolioLink: val('reg-portfolio'),
@@ -3079,7 +3092,7 @@ window.abrirPerfilModal = async function(usuarioId, usuarioEmail) {
       nome: 'Freelancer FreeLink',
       especialidade: 'Profissional Cadastrado',
       localizacao: 'Remoto',
-      taxaHoraria: 'A combinar',
+      valorDiaria: 'A combinar',
       disponibilidade: 'Disponível',
       tempoResposta: '< 2 horas',
       bio: 'Perfil cadastrado na plataforma FreeLink.',
@@ -3133,7 +3146,7 @@ window.abrirPerfilModal = async function(usuarioId, usuarioEmail) {
   }
 
   if (elemRate) {
-    elemRate.textContent = user.taxaHoraria ? (user.taxaHoraria.startsWith('R$') ? user.taxaHoraria : `R$ ${user.taxaHoraria}/h`) : 'A combinar';
+    elemRate.textContent = formatarValorDiaria(user.valorDiaria, 'A combinar');
   }
   if (elemAvail) elemAvail.textContent = user.disponibilidade || 'Disponível';
   if (elemResp) elemResp.textContent = user.tempoResposta || '< 2 horas';
@@ -4561,7 +4574,7 @@ window.avaliarCompletudePerfil = function(usuario) {
 
   if (!isContratante) {
     itens.push(
-      { chave: 'taxaHoraria', label: 'Taxa Horária', aba: 'pane-condicoes', campo: 'editHourlyRate', obrigatorio: false, ok: tem(u.taxaHoraria) },
+      { chave: 'valorDiaria', label: 'Valor Diário', aba: 'pane-condicoes', campo: 'editDailyRate', obrigatorio: false, ok: tem(u.valorDiaria) },
       { chave: 'experienciaTexto', label: 'Experiência Profissional', aba: 'pane-experiencia', campo: 'editExperience', obrigatorio: false, ok: tem(u.experienciaTexto) },
       { chave: 'portfolioTexto', label: 'Portfólio de Trabalhos', aba: 'pane-experiencia', campo: 'editPortfolio', obrigatorio: false, ok: tem(u.portfolioTexto || u.portfolio) }
     );

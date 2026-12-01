@@ -108,8 +108,8 @@
         <!-- Quick Stats Bar (Métricas Rápidas) -->
         <div class="profile-quick-stats hidden" id="profileFreelancerStats" data-profile-kind="freelancer">
           <div class="stat-item">
-            <span class="stat-label">Taxa Horária</span>
-            <div class="stat-value highlight-green" id="dispTaxa">-</div>
+            <span class="stat-label">Valor Diário</span>
+            <div class="stat-value highlight-green" id="dispValorDiaria">-</div>
           </div>
           <div class="stat-item">
             <span class="stat-label">Disponibilidade</span>
@@ -762,21 +762,21 @@
             <div class="modal-section-title"><i class="fa-regular fa-clock"></i> Condições de Atendimento</div>
             
             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px;">
-              <!-- Taxa Horária -->
+              <!-- Valor diário -->
               <div>
                 <label class="input-group">
-                  <span>Taxa Horária Base (R$)</span>
+                  <span>Valor Diário (R$)</span>
                   <div class="input-wrapper">
                     <i class="fa-solid fa-dollar-sign"></i>
-                    <input type="text" id="editHourlyRate" placeholder="Ex: 80,00">
+                    <input type="text" id="editDailyRate" placeholder="Ex.: 350,00">
                   </div>
                 </label>
                 <span class="quick-pills-label">Sugestões rápidas:</span>
                 <div class="quick-pills-row">
-                  <button type="button" class="quick-pill-choice" onclick="definirTaxaRapida('40,00')">R$ 40/h</button>
-                  <button type="button" class="quick-pill-choice" onclick="definirTaxaRapida('80,00')">R$ 80/h</button>
-                  <button type="button" class="quick-pill-choice" onclick="definirTaxaRapida('120,00')">R$ 120/h</button>
-                  <button type="button" class="quick-pill-choice" onclick="definirTaxaRapida('A combinar')">A combinar</button>
+                  <button type="button" class="quick-pill-choice" onclick="definirValorDiariaRapido('250,00')">R$ 250/dia</button>
+                  <button type="button" class="quick-pill-choice" onclick="definirValorDiariaRapido('400,00')">R$ 400/dia</button>
+                  <button type="button" class="quick-pill-choice" onclick="definirValorDiariaRapido('600,00')">R$ 600/dia</button>
+                  <button type="button" class="quick-pill-choice" onclick="definirValorDiariaRapido('A combinar')">A combinar</button>
                 </div>
               </div>
 
@@ -942,7 +942,7 @@
 
   <!-- SCRIPT PRINCIPAL & CONTROLADOR DO PERFIL -->
   <script src="../js/chat-moderacao.js?v=2"></script>
-  <script src="../js/main.js?v=22"></script>
+  <script src="../js/main.js?v=23"></script>
   <script src="../js/carteira-suporte.js?v=1"></script>
   <script>
     // ====================================================================
@@ -1288,9 +1288,9 @@
       }
 
       // 8. Quick Stats Bar
-      const elemTaxa = document.getElementById('dispTaxa');
-      if (elemTaxa) {
-        elemTaxa.textContent = (usuario.taxaHoraria && usuario.taxaHoraria.trim() !== '') ? (usuario.taxaHoraria.startsWith('R$') ? usuario.taxaHoraria : `R$ ${usuario.taxaHoraria}/h`) : '-';
+      const elemValorDiaria = document.getElementById('dispValorDiaria');
+      if (elemValorDiaria) {
+        elemValorDiaria.textContent = formatarValorDiaria(usuario.valorDiaria);
       }
 
       const elemDisp = document.getElementById('dispHoras');
@@ -1609,7 +1609,7 @@
       setVal('editName', perfilEmpresa ? (usuario.empresa || usuario.nome || '') : (usuario.nome || ''));
       setVal('editSpecialty', usuario.especialidade || '');
       setVal('editLocation', usuario.localizacao || '');
-      setVal('editHourlyRate', usuario.taxaHoraria || '');
+      setVal('editDailyRate', usuario.valorDiaria || '');
       setVal('editAvailability', usuario.disponibilidade || '');
       setVal('editResponseTime', usuario.tempoResposta || '');
       setVal('editBio', usuario.bio || '');
@@ -1850,8 +1850,8 @@
     }
 
     // Atalhos Rápidos por Pílulas
-    function definirTaxaRapida(valor) {
-      const el = document.getElementById('editHourlyRate');
+    function definirValorDiariaRapido(valor) {
+      const el = document.getElementById('editDailyRate');
       if (el) el.value = valor;
     }
 
@@ -1931,6 +1931,9 @@
       if (!usuarioAtual) return;
 
       const usuarioAtualizado = Object.assign({}, usuarioAtual, dadosNovos);
+      if (Object.prototype.hasOwnProperty.call(dadosNovos, 'valorDiaria')) {
+        delete usuarioAtualizado.taxaHoraria;
+      }
 
       // Remove chaves legadas duplicadas para liberar espaço no localStorage
       localStorage.removeItem('freelink_usuario_logado');
@@ -1957,6 +1960,9 @@
         const index = listaUsuarios.findIndex(u => (u.id && u.id === usuarioAtualizado.id) || (u.email && u.email === usuarioAtualizado.email));
         if (index !== -1) {
           listaUsuarios[index] = Object.assign({}, listaUsuarios[index], dadosNovos);
+          if (Object.prototype.hasOwnProperty.call(dadosNovos, 'valorDiaria')) {
+            delete listaUsuarios[index].taxaHoraria;
+          }
         } else {
           const novo = Object.assign({}, usuarioAtualizado);
           delete novo.senha;
@@ -2116,7 +2122,7 @@
                 especialidade: document.getElementById('editSpecialty').value.trim(),
                 tipo: 'freelancer',
                 localizacao: document.getElementById('editLocation').value.trim(),
-                taxaHoraria: document.getElementById('editHourlyRate').value.trim(),
+                valorDiaria: document.getElementById('editDailyRate').value.trim(),
                 disponibilidade: document.getElementById('editAvailability').value.trim(),
                 tempoResposta: document.getElementById('editResponseTime').value.trim(),
                 bio: document.getElementById('editBio').value.trim(),
