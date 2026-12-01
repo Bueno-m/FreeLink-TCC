@@ -120,20 +120,6 @@ function usuarioEhFreelancerProjeto(projeto, usuario, custodia) {
         )
     );
 }
-if (cust.disputa_chamado_id) {
-    await client.query(
-        `UPDATE SUPORTE_CHAMADO
-         SET status = 'EM_ANALISE', atualizado_em = CURRENT_TIMESTAMP
-         WHERE id_chamado = $1`,
-        [cust.disputa_chamado_id]
-    );
-    await client.query(
-        `INSERT INTO SUPORTE_MENSAGEM
-         (id_chamado, remetente_nome, remetente_papel, mensagem)
-         VALUES ($1, 'Suporte FreeLink', 'SUPORTE_FREELINK', $2)`,
-        [cust.disputa_chamado_id, `O Asaas não confirmou o repasse. A mediação permanece em análise. ${motivoFalha || 'A equipe verificará a operação antes de qualquer nova tentativa.'}`]
-    );
-}
 
 function mascararCnpj(cnpj) {
     const digitos = String(cnpj || '').replace(/\D/g, '');
@@ -867,6 +853,20 @@ async function atualizarResultadoRepasse({ projetoId, status, idGateway, referen
                 await client.query(
                     'UPDATE PLATAFORMA_PROJETO SET dados_json = $1, atualizado_em = CURRENT_TIMESTAMP WHERE id = $2',
                     [JSON.stringify(projeto), String(projetoId)]
+                );
+            }
+            if (cust.disputa_chamado_id) {
+                await client.query(
+                    `UPDATE SUPORTE_CHAMADO
+                     SET status = 'EM_ANALISE', atualizado_em = CURRENT_TIMESTAMP
+                     WHERE id_chamado = $1`,
+                    [cust.disputa_chamado_id]
+                );
+                await client.query(
+                    `INSERT INTO SUPORTE_MENSAGEM
+                     (id_chamado, remetente_nome, remetente_papel, mensagem)
+                     VALUES ($1, 'Suporte FreeLink', 'SUPORTE_FREELINK', $2)`,
+                    [cust.disputa_chamado_id, `O Asaas não confirmou o repasse. A mediação permanece em análise. ${motivoFalha || 'A equipe verificará a operação antes de qualquer nova tentativa.'}`]
                 );
             }
         } else if (status === 'PROCESSANDO' && cust.status === 'REPASSE_FALHOU') {
