@@ -6,8 +6,15 @@ const db = require('./db');
 const { contemTermoExplicito, contemConteudoProibidoChat } = require('./js/chat-moderacao');
 const paymentGateway = require('./services/paymentGateway');
 const { extractHistoricalProjectReviews } = require('./services/historicalReviews');
+const {
+    criarTokenRedefinicao,
+    validarFormatoTokenRedefinicao,
+    hashTokenRedefinicao
+} = require('./services/passwordReset');
+const { emailRedefinicaoConfigurado, enviarEmailRedefinicao } = require('./services/emailService');
 
 const app = express();
+app.set('trust proxy', 1);
 app.use(cors()); // Permite que seu frontend converse com este backend
 app.use(express.json({ limit: '17mb' })); // Suporta até quatro imagens de prova de 3 MB em base64
 
@@ -360,6 +367,131 @@ function verificarSenha(senhaDigitada, senhaBanco) {
     // Compatibilidade caso exista senha antiga em texto puro no banco
     return str === String(senhaDigitada);
 }
+
+const tentativasRedefinicaoSenha = new Map();
+function limitarTentativasRedefinicao(req, res, next) {
+    const agora = Date.now();
+    const chave = `${req.ip || req.socket.remoteAddress}:${req.path}`;
+    const limite = 5;
+    const janelaMs = 15 * 60 * 1000;
+    let tentativa = tentativasRedefinicaoSenha.get(chave);
+    if (!tentativa || agora - tentativa.inicio >= janelaMs) {
+        tentativa = { inicio: agora, quantidade: 0 };
+    }
+    if (tentativa.quantidade >= limite) {
+        const aguardar = Math.ceil((janelaMs - (agora - tentativa.inicio)) / 1000);
+        res.setHeader('Retry-After', aguardar);
+        return res.status(429).json({ erro: 'Muitas tentativas. Aguarde alguns minutos e tente novamente.' });
+    }
+    tentativa.quantidade += 1;
+    tentativasRedefinicaoSenha.set(chave, tentativa);
+    if (tentativasRedefinicaoSenha.size > 2000) {
+        for (const [ip, registro] of tentativasRedefinicaoSenha) {
+            if (agora - registro.inicio >= janelaMs) tentativasRedefinicaoSenha.delete(ip);
+        }
+    }
+    next();
+}
+
+app.post('/api/auth/solicitar-redefinicao-senha', limitarTentativasRedefinicao, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const email = String((req.body || {}).email || '').trim().toLowerCase();
+    const mensagemGenerica = 'Se houver uma conta com senha associada a este e-mail, enviaremos um link de redefinição válido por 1 hora. Confira também sua caixa de spam.';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return res.status(400).json({ erro: 'Informe um endereço de e-mail válido.' });
+    }
+    if (!emailRedefinicaoConfigurado()) {
+        return res.status(503).json({
+            erro: 'A recuperação por e-mail ainda não está configurada neste ambiente. Avise o suporte.'
+        });
+    }
+
+    try {
+        const { rows } = await db.query(
+            'SELECT id_usuario, nome FROM USUARIO WHERE email = $1 AND senha IS NOT NULL',
+            [email]
+        );
+        if (rows.length) {
+            const usuario = rows[0];
+            const token = criarTokenRedefinicao();
+            await db.query(
+                `INSERT INTO USUARIO_REDEFINICAO_SENHA (id_usuario, token_hash, expira_em)
+                 VALUES ($1, $2, CURRENT_TIMESTAMP + INTERVAL '1 hour')
+                 ON CONFLICT (id_usuario) DO UPDATE
+                 SET token_hash = EXCLUDED.token_hash,
+                     expira_em = EXCLUDED.expira_em,
+                     criado_em = CURRENT_TIMESTAMP`,
+                [usuario.id_usuario, token.hash]
+            );
+
+            try {
+                await enviarEmailRedefinicao({ para: email, nome: usuario.nome, token: token.token });
+            } catch (erroEmail) {
+                await db.query(
+                    'DELETE FROM USUARIO_REDEFINICAO_SENHA WHERE id_usuario = $1 AND token_hash = $2',
+                    [usuario.id_usuario, token.hash]
+                );
+                console.error('Falha ao enviar e-mail de redefinição:', erroEmail.message);
+                return res.json({ mensagem: mensagemGenerica });
+            }
+        }
+
+        return res.json({ mensagem: mensagemGenerica });
+    } catch (erro) {
+        console.error('Erro ao solicitar redefinição de senha:', erro.message);
+        return res.status(500).json({ erro: 'Não foi possível processar a solicitação. Tente novamente.' });
+    }
+});
+
+app.post('/api/auth/redefinir-senha', limitarTentativasRedefinicao, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const { token, senha } = req.body || {};
+    if (!validarFormatoTokenRedefinicao(token)) {
+        return res.status(400).json({ erro: 'O link de redefinição é inválido ou expirou. Solicite outro.' });
+    }
+    if (typeof senha !== 'string' || senha.length < 6 || senha.length > 200) {
+        return res.status(400).json({ erro: 'A senha deve conter entre 6 e 200 caracteres.' });
+    }
+
+    let client;
+    let transacaoIniciada = false;
+    try {
+        client = await db.connect();
+        await client.query('BEGIN');
+        transacaoIniciada = true;
+        const { rows } = await client.query(
+            `SELECT id_usuario
+             FROM USUARIO_REDEFINICAO_SENHA
+             WHERE token_hash = $1 AND expira_em > CURRENT_TIMESTAMP
+             FOR UPDATE`,
+            [hashTokenRedefinicao(token)]
+        );
+        if (!rows.length) {
+            await client.query('ROLLBACK');
+            transacaoIniciada = false;
+            return res.status(400).json({ erro: 'O link de redefinição é inválido ou expirou. Solicite outro.' });
+        }
+
+        const senhaHash = hashSenha(senha);
+        await client.query('UPDATE USUARIO SET senha = $1 WHERE id_usuario = $2', [senhaHash, rows[0].id_usuario]);
+        await client.query('DELETE FROM USUARIO_REDEFINICAO_SENHA WHERE id_usuario = $1', [rows[0].id_usuario]);
+        await client.query('COMMIT');
+        transacaoIniciada = false;
+        return res.json({ mensagem: 'Senha atualizada. Você já pode entrar com sua nova senha.' });
+    } catch (erro) {
+        if (client && transacaoIniciada) {
+            try {
+                await client.query('ROLLBACK');
+            } catch (erroRollback) {
+                console.error('Erro ao desfazer redefinição de senha:', erroRollback.message);
+            }
+        }
+        console.error('Erro ao redefinir senha:', erro.message);
+        return res.status(500).json({ erro: 'Não foi possível atualizar a senha. Tente novamente.' });
+    } finally {
+        if (client) client.release();
+    }
+});
 
 // Rota para Cadastro com E-mail e Senha (Freelancer e Contratante/Empresa)
 app.post('/api/auth/registro', async (req, res) => {
@@ -3586,7 +3718,13 @@ async function garantirTabelasExtra() {
             tags_json TEXT,
             criado_em TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
         )`,
-        `CREATE INDEX IF NOT EXISTS idx_avaliacao_avaliado ON AVALIACAO_PLATAFORMA (avaliado_id, avaliado_email)`
+        `CREATE INDEX IF NOT EXISTS idx_avaliacao_avaliado ON AVALIACAO_PLATAFORMA (avaliado_id, avaliado_email)`,
+        `CREATE TABLE IF NOT EXISTS USUARIO_REDEFINICAO_SENHA (
+            id_usuario INT PRIMARY KEY REFERENCES USUARIO(id_usuario) ON DELETE CASCADE,
+            token_hash CHAR(64) UNIQUE NOT NULL,
+            expira_em TIMESTAMPTZ NOT NULL,
+            criado_em TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )`
     ];
     for (const sql of comandos) {
         try {

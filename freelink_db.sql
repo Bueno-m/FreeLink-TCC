@@ -29,6 +29,13 @@ CREATE TABLE IF NOT EXISTS USUARIO (
     id_localizacao INT REFERENCES LOCALIZACAO(id_localizacao)
 );
 
+CREATE TABLE IF NOT EXISTS USUARIO_REDEFINICAO_SENHA (
+    id_usuario INT PRIMARY KEY REFERENCES USUARIO(id_usuario) ON DELETE CASCADE,
+    token_hash CHAR(64) UNIQUE NOT NULL,
+    expira_em TIMESTAMPTZ NOT NULL,
+    criado_em TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 COMMENT ON COLUMN USUARIO.biografia IS 'Resumo profissional do freelancer';
 COMMENT ON COLUMN USUARIO.link_portfolio IS 'Link para LinkedIn, GitHub ou Behance';
 

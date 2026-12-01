@@ -216,6 +216,137 @@
   font-size: 0.92rem;
 }
 
+.password-reset-legal {
+  margin-top: 16px;
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  line-height: 1.6;
+  text-align: center;
+}
+
+.password-reset-legal a {
+  color: var(--primary-color);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.password-reset-legal a:hover {
+  color: var(--primary-dark);
+  text-decoration: underline;
+}
+
+.password-reset-feedback {
+  margin-bottom: 18px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  font-size: 0.92rem;
+  line-height: 1.5;
+}
+
+.password-reset-feedback.success {
+  color: #047857;
+  border-color: #a7f3d0;
+  background: #ecfdf5;
+}
+
+.password-reset-feedback.error {
+  color: #b91c1c;
+  border-color: #fecaca;
+  background: #fef2f2;
+}
+
+body.dark-mode .password-reset-feedback.success {
+  color: #6ee7b7;
+  border-color: rgba(16, 185, 129, 0.35);
+  background: rgba(16, 185, 129, 0.1);
+}
+
+body.dark-mode .password-reset-feedback.error {
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.35);
+  background: rgba(248, 113, 113, 0.1);
+}
+
+.legal-shell {
+  width: min(100% - 32px, 960px);
+  margin: 40px auto;
+  animation: slideUpFade 0.4s ease-out;
+}
+
+.legal-card {
+  padding: clamp(24px, 5vw, 48px);
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 20px;
+  box-shadow: var(--shadow-card);
+}
+
+.legal-card h1 {
+  margin-bottom: 10px;
+  color: var(--text-heading);
+  font-size: clamp(1.8rem, 4vw, 2.4rem);
+}
+
+.legal-card .legal-updated {
+  margin-bottom: 28px;
+  color: var(--text-muted);
+  font-size: 0.9rem;
+}
+
+.legal-card h2 {
+  margin: 26px 0 9px;
+  color: var(--text-heading);
+  font-size: 1.15rem;
+}
+
+.legal-card p,
+.legal-card li {
+  color: var(--text-color);
+  font-size: 0.97rem;
+  line-height: 1.75;
+}
+
+.legal-card p + p {
+  margin-top: 12px;
+}
+
+.legal-card ul {
+  margin: 8px 0 0 22px;
+}
+
+.legal-card a {
+  color: var(--primary-dark);
+  font-weight: 600;
+}
+
+body.dark-mode .legal-card a {
+  color: var(--primary-color);
+}
+
+.legal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 32px;
+}
+
+.legal-actions a {
+  text-decoration: none;
+}
+
+.legal-actions .login-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.login-card #password-reset-request-form[hidden],
+.login-card #password-reset-form[hidden],
+.login-card #password-reset-feedback[hidden] {
+  display: none !important;
+}
+
 @media (max-width: 480px) {
   .page-shell { padding: 20px 14px; }
   .login-card { padding: 24px 18px; border-radius: 16px; }
