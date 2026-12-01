@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>FreeLink | Perfil Profissional</title>
   <link rel="stylesheet" href="../css/Style.css?v=13">
-  <link rel="stylesheet" href="../css/perfil.css?v=4">
+  <link rel="stylesheet" href="../css/perfil.css?v=5">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 </head>
 <body>
@@ -276,93 +276,118 @@
               <i class="fa-solid fa-gear"></i> Configurações
             </a>
           </div>
-          <p style="font-size: 13px; color: var(--text-muted); margin-bottom: 14px;">
-            Somente você vê esta seção. Cadastre sua conta e chave Pix para registrar seus dados de recebimento. O repasse bancário real depende da configuração de um provedor de pagamentos.
-          </p>
-          <form id="form-dados-bancarios-perfil" class="login-form">
-            <div class="bank-details-grid">
-              <label class="input-group">
-                <span>Titular da Conta *</span>
-                <div class="input-wrapper">
-                  <i class="fa-regular fa-user"></i>
-                  <input type="text" id="perfil-bank-titular" placeholder="Nome completo" required>
-                </div>
-              </label>
-              <label class="input-group">
-                <span>CPF / CNPJ do Titular *</span>
-                <div class="input-wrapper">
-                  <i class="fa-regular fa-id-card"></i>
-                  <input type="text" id="perfil-bank-doc" placeholder="000.000.000-00" maxlength="18" required>
-                </div>
-              </label>
-              <label class="input-group">
-                <span>Banco *</span>
-                <div class="input-wrapper">
-                  <i class="fa-solid fa-building-columns"></i>
-                  <select id="perfil-bank-nome" required style="width: 100%; border: none; outline: none; background: transparent; padding: 12px 0; color: var(--text-color);">
-                    <option value="">Selecione o banco</option>
-                    <option value="Nubank (260)">Nubank (260)</option>
-                    <option value="Banco Inter (077)">Banco Inter (077)</option>
-                    <option value="Itaú Unibanco (341)">Itaú Unibanco (341)</option>
-                    <option value="Banco do Brasil (001)">Banco do Brasil (001)</option>
-                    <option value="Bradesco (237)">Bradesco (237)</option>
-                    <option value="Santander (033)">Santander (033)</option>
-                    <option value="Caixa Econômica (104)">Caixa Econômica (104)</option>
-                    <option value="C6 Bank (336)">C6 Bank (336)</option>
-                    <option value="Mercado Pago (323)">Mercado Pago (323)</option>
-                    <option value="PagBank (290)">PagBank (290)</option>
-                    <option value="Outro">Outro</option>
-                  </select>
-                </div>
-              </label>
-              <label class="input-group">
-                <span>Tipo de Conta *</span>
-                <div class="input-wrapper">
-                  <i class="fa-solid fa-wallet"></i>
-                  <select id="perfil-bank-tipo" required style="width: 100%; border: none; outline: none; background: transparent; padding: 12px 0; color: var(--text-color);">
-                    <option value="Conta Corrente">Conta Corrente</option>
-                    <option value="Conta Poupança">Conta Poupança</option>
-                    <option value="Conta de Pagamento">Conta de Pagamento</option>
-                  </select>
-                </div>
-              </label>
-              <label class="input-group">
-                <span>Agência</span>
-                <div class="input-wrapper">
-                  <i class="fa-solid fa-hashtag"></i>
-                  <input type="text" id="perfil-bank-agencia" placeholder="Ex: 0001">
-                </div>
-              </label>
-              <label class="input-group">
-                <span>Conta com dígito</span>
-                <div class="input-wrapper">
-                  <i class="fa-solid fa-hashtag"></i>
-                  <input type="text" id="perfil-bank-conta" placeholder="Ex: 123456-7">
-                </div>
-              </label>
-              <label class="input-group">
-                <span>Tipo de Chave Pix *</span>
-                <div class="input-wrapper">
-                  <i class="fa-brands fa-pix"></i>
-                  <select id="perfil-bank-pix-tipo" required style="width: 100%; border: none; outline: none; background: transparent; padding: 12px 0; color: var(--text-color);">
-                    <option value="CPF">CPF</option>
-                    <option value="E-mail">E-mail</option>
-                    <option value="Telefone">Telefone</option>
-                    <option value="Chave Aleatória">Chave Aleatória</option>
-                    <option value="CNPJ">CNPJ</option>
-                  </select>
-                </div>
-              </label>
-              <label class="input-group">
-                <span>Chave Pix *</span>
-                <div class="input-wrapper">
-                  <i class="fa-solid fa-key"></i>
-                  <input type="text" id="perfil-bank-pix-chave" placeholder="Sua chave Pix" required>
-                </div>
-              </label>
+          <div class="banking-private-note" role="note">
+            <span class="banking-private-note-icon"><i class="fa-solid fa-shield-halved"></i></span>
+            <div>
+              <strong>Seus dados ficam protegidos</strong>
+              <p>Somente você vê estas informações. O repasse real depende da configuração do provedor de pagamentos.</p>
             </div>
-            <div style="margin-top: 14px; display: flex; justify-content: flex-end;">
-              <button type="submit" class="btn-edit-profile" style="border: none;">
+          </div>
+          <form id="form-dados-bancarios-perfil" class="login-form profile-bank-form">
+            <section class="profile-bank-group">
+              <div class="profile-bank-group-heading">
+                <span class="profile-bank-group-icon"><i class="fa-solid fa-building-columns"></i></span>
+                <div>
+                  <h4>Conta bancária</h4>
+                  <p>Informe os dados da conta vinculada ao titular.</p>
+                </div>
+              </div>
+              <div class="bank-details-grid">
+                <label class="input-group">
+                  <span>Titular da Conta *</span>
+                  <div class="input-wrapper">
+                    <i class="fa-regular fa-user"></i>
+                    <input type="text" id="perfil-bank-titular" placeholder="Nome completo" required>
+                  </div>
+                </label>
+                <label class="input-group">
+                  <span>CPF / CNPJ do Titular *</span>
+                  <div class="input-wrapper">
+                    <i class="fa-regular fa-id-card"></i>
+                    <input type="text" id="perfil-bank-doc" placeholder="000.000.000-00" maxlength="18" required>
+                  </div>
+                </label>
+                <label class="input-group">
+                  <span>Banco *</span>
+                  <div class="input-wrapper">
+                    <i class="fa-solid fa-building-columns"></i>
+                    <select id="perfil-bank-nome" required>
+                      <option value="">Selecione o banco</option>
+                      <option value="Nubank (260)">Nubank (260)</option>
+                      <option value="Banco Inter (077)">Banco Inter (077)</option>
+                      <option value="Itaú Unibanco (341)">Itaú Unibanco (341)</option>
+                      <option value="Banco do Brasil (001)">Banco do Brasil (001)</option>
+                      <option value="Bradesco (237)">Bradesco (237)</option>
+                      <option value="Santander (033)">Santander (033)</option>
+                      <option value="Caixa Econômica (104)">Caixa Econômica (104)</option>
+                      <option value="C6 Bank (336)">C6 Bank (336)</option>
+                      <option value="Mercado Pago (323)">Mercado Pago (323)</option>
+                      <option value="PagBank (290)">PagBank (290)</option>
+                      <option value="Outro">Outro</option>
+                    </select>
+                  </div>
+                </label>
+                <label class="input-group">
+                  <span>Tipo de Conta *</span>
+                  <div class="input-wrapper">
+                    <i class="fa-solid fa-wallet"></i>
+                    <select id="perfil-bank-tipo" required>
+                      <option value="Conta Corrente">Conta Corrente</option>
+                      <option value="Conta Poupança">Conta Poupança</option>
+                      <option value="Conta de Pagamento">Conta de Pagamento</option>
+                    </select>
+                  </div>
+                </label>
+                <label class="input-group">
+                  <span>Agência</span>
+                  <div class="input-wrapper">
+                    <i class="fa-solid fa-hashtag"></i>
+                    <input type="text" id="perfil-bank-agencia" placeholder="Ex.: 0001">
+                  </div>
+                </label>
+                <label class="input-group">
+                  <span>Conta com dígito</span>
+                  <div class="input-wrapper">
+                    <i class="fa-solid fa-hashtag"></i>
+                    <input type="text" id="perfil-bank-conta" placeholder="Ex.: 123456-7">
+                  </div>
+                </label>
+              </div>
+            </section>
+            <section class="profile-bank-group profile-bank-pix-group">
+              <div class="profile-bank-group-heading">
+                <span class="profile-bank-group-icon"><i class="fa-solid fa-qrcode"></i></span>
+                <div>
+                  <h4>Chave Pix para recebimento</h4>
+                  <p>Use uma chave ativa e pertencente ao titular informado.</p>
+                </div>
+              </div>
+              <div class="bank-details-grid">
+                <label class="input-group">
+                  <span>Tipo de Chave Pix *</span>
+                  <div class="input-wrapper">
+                    <i class="fa-solid fa-list"></i>
+                    <select id="perfil-bank-pix-tipo" required>
+                      <option value="CPF">CPF</option>
+                      <option value="E-mail">E-mail</option>
+                      <option value="Telefone">Telefone</option>
+                      <option value="Chave Aleatória">Chave Aleatória</option>
+                      <option value="CNPJ">CNPJ</option>
+                    </select>
+                  </div>
+                </label>
+                <label class="input-group">
+                  <span>Chave Pix *</span>
+                  <div class="input-wrapper">
+                    <i class="fa-solid fa-key"></i>
+                    <input type="text" id="perfil-bank-pix-chave" placeholder="Informe sua chave Pix" required>
+                  </div>
+                </label>
+              </div>
+            </section>
+            <div class="profile-bank-actions">
+              <span><i class="fa-solid fa-asterisk"></i> Campos marcados com * são obrigatórios</span>
+              <button type="submit" class="btn-edit-profile">
                 <i class="fa-solid fa-floppy-disk"></i> Salvar Dados Bancários
               </button>
             </div>

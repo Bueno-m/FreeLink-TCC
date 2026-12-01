@@ -1661,3 +1661,202 @@ body.public-view-mode .profile-cover-btn {
   }
 }
 
+#freelancerBankingCard .banking-private-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 13px;
+  padding: 14px 16px;
+  margin-bottom: 22px;
+  border: 1px solid var(--primary-border);
+  border-radius: 12px;
+  background: var(--primary-light);
+}
+
+#freelancerBankingCard .banking-private-note-icon,
+#freelancerBankingCard .profile-bank-group-icon {
+  display: inline-flex;
+  flex: 0 0 38px;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: var(--bg-card);
+  color: var(--primary-color);
+  font-size: 15px;
+}
+
+#freelancerBankingCard .banking-private-note strong {
+  display: block;
+  margin: 1px 0 3px;
+  color: var(--text-heading);
+  font-size: 13.5px;
+}
+
+#freelancerBankingCard .banking-private-note p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+#freelancerBankingCard .profile-bank-form {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+#freelancerBankingCard .profile-bank-group {
+  min-width: 0;
+  padding: 18px;
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  background: var(--bg-input);
+}
+
+#freelancerBankingCard .profile-bank-group-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 17px;
+}
+
+#freelancerBankingCard .profile-bank-group-heading h4 {
+  margin: 0 0 3px;
+  color: var(--text-heading);
+  font-size: 14px;
+  font-weight: 750;
+}
+
+#freelancerBankingCard .profile-bank-group-heading p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+#freelancerBankingCard .bank-details-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 17px 20px;
+}
+
+#freelancerBankingCard .profile-bank-form .input-group {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 7px;
+}
+
+#freelancerBankingCard .profile-bank-form .input-group > span {
+  color: var(--text-heading);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+#freelancerBankingCard .profile-bank-form .input-wrapper {
+  display: flex;
+  min-width: 0;
+  min-height: 48px;
+  align-items: center;
+  gap: 11px;
+  padding: 0 11px;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: var(--bg-card);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+#freelancerBankingCard .profile-bank-form .input-wrapper:focus-within {
+  border-color: var(--primary-color);
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.14);
+}
+
+#freelancerBankingCard .profile-bank-form .input-wrapper > i {
+  display: inline-flex;
+  flex: 0 0 32px;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--primary-light);
+  color: var(--primary-color);
+  font-size: 13px;
+}
+
+#freelancerBankingCard .profile-bank-form .input-wrapper input,
+#freelancerBankingCard .profile-bank-form .input-wrapper select {
+  width: 100%;
+  min-width: 0;
+  padding: 12px 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text-color);
+  font: inherit;
+  font-size: 13px;
+}
+
+#freelancerBankingCard .profile-bank-form .input-wrapper select {
+  cursor: pointer;
+}
+
+#freelancerBankingCard .profile-bank-form .input-wrapper input::placeholder {
+  color: var(--text-muted);
+  opacity: 1;
+}
+
+#freelancerBankingCard .profile-bank-form .input-wrapper select option {
+  background: var(--bg-card);
+  color: var(--text-color);
+}
+
+#freelancerBankingCard .profile-bank-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding-top: 2px;
+}
+
+#freelancerBankingCard .profile-bank-actions > span {
+  color: var(--text-muted);
+  font-size: 11.5px;
+}
+
+#freelancerBankingCard .profile-bank-actions > span i {
+  margin-right: 4px;
+  color: var(--primary-color);
+  font-size: 8px;
+}
+
+#freelancerBankingCard .profile-bank-actions .btn-edit-profile {
+  min-height: 44px;
+}
+
+@media (max-width: 560px) {
+  #freelancerBankingCard .clean-card-header {
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  #freelancerBankingCard .profile-bank-group {
+    padding: 14px;
+  }
+
+  #freelancerBankingCard .bank-details-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+
+  #freelancerBankingCard .profile-bank-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  #freelancerBankingCard .profile-bank-actions .btn-edit-profile {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
