@@ -4292,7 +4292,7 @@ window.enviarMensagemChat = async function() {
     showToast('Não foi possível verificar a mensagem. Recarregue a página e tente novamente.', 'error');
     return;
   }
-  if (window.FreeLinkChatModeration.contemTermoExplicito(texto)) {
+  if (window.FreeLinkChatModeration.contemConteudoProibidoChat(texto)) {
     showToast('A mensagem contém termos impróprios. Revise o texto antes de enviar.', 'error');
     return;
   }

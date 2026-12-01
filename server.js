@@ -3,7 +3,7 @@ const express = require('express');
 const cors = require('cors');
 const fs = require('fs');
 const db = require('./db');
-const { contemTermoExplicito } = require('./js/chat-moderacao');
+const { contemTermoExplicito, contemConteudoProibidoChat } = require('./js/chat-moderacao');
 const paymentGateway = require('./services/paymentGateway');
 
 const app = express();
@@ -3739,6 +3739,9 @@ app.get('/api/chats', autenticar, async (req, res) => {
 app.post('/api/chats/abrir', autenticar, async (req, res) => {
     const { idSala, titulo, projetoId, propostaId, outroEmail, outroNome, mensagemSistema, mensagemBot } = req.body || {};
     if (!idSala) return res.status(400).json({ erro: 'idSala obrigatório' });
+    if ([mensagemSistema, mensagemBot].some(texto => texto && contemConteudoProibidoChat(texto))) {
+        return res.status(400).json({ erro: 'A mensagem contém termos impróprios. Revise o texto antes de enviar.' });
+    }
     const salaId = String(idSala).slice(0, 120);
     const isSalaBot = salaId.startsWith('bot_');
 
@@ -3861,7 +3864,7 @@ app.post('/api/chats/:chatId/mensagens', autenticar, async (req, res) => {
     const { texto, sistema, bot, titulo, projetoId, propostaId, outroEmail, outroNome, respostaParaId } = req.body || {};
     const conteudo = String(texto || '').trim();
     if (!conteudo) return res.status(400).json({ erro: 'Mensagem vazia' });
-    if (contemTermoExplicito(conteudo)) {
+    if (contemConteudoProibidoChat(conteudo)) {
         return res.status(400).json({ erro: 'A mensagem contém termos impróprios. Revise o texto antes de enviar.' });
     }
     const idResposta = respostaParaId == null || respostaParaId === '' ? null : Number(respostaParaId);
@@ -3936,7 +3939,7 @@ app.patch('/api/chats/:chatId/mensagens/:messageId', autenticar, async (req, res
         return res.status(400).json({ erro: 'Identificador de mensagem inválido' });
     }
     if (!conteudo) return res.status(400).json({ erro: 'Mensagem vazia' });
-    if (contemTermoExplicito(conteudo)) {
+    if (contemConteudoProibidoChat(conteudo)) {
         return res.status(400).json({ erro: 'A mensagem contém termos impróprios. Revise o texto antes de salvar.' });
     }
 
