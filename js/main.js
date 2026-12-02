@@ -1366,13 +1366,16 @@ async function carregarGestaoProjetos(visao) {
       return;
     }
     container.innerHTML = projetos.map(projeto => {
-      const status = String(projeto.status || projeto.statusContratacao || 'pendente').toLowerCase();
+      const serviceStatus = String(projeto.statusServico || '').toLowerCase();
+      const status = serviceStatus
+        ? serviceStatus
+        : String(projeto.status || projeto.statusContratacao || 'pendente').toLowerCase();
       const descricao = String(projeto.descricao || '').slice(0, 260);
       const proposta = projeto.proposta || {};
       const chatButton = visao === 'candidaturas' && proposta.id
         ? `<button type="button" class="project-management-primary" data-project-chat="${escapeHtml(projeto.id)}" data-proposal-chat="${escapeHtml(proposta.id)}"><i class="fa-solid fa-comments"></i> Abrir chat</button>`
         : '';
-      const addPortfolio = status === 'concluido'
+      const addPortfolio = serviceStatus === 'quitado_concluido'
         ? `<button type="button" data-add-portfolio="${escapeHtml(projeto.id)}"><i class="fa-solid fa-folder-plus"></i> Adicionar ao Portfólio</button>`
         : '';
       return `
@@ -1383,6 +1386,7 @@ async function carregarGestaoProjetos(visao) {
             <p>${escapeHtml(descricao)}${String(projeto.descricao || '').length > 260 ? '...' : ''}</p>
             ${visao === 'publicados' ? `<p><i class="fa-regular fa-paper-plane"></i> ${Number(projeto.quantidadePropostas) || 0} proposta(s) recebida(s)</p>` : ''}
             ${visao === 'candidaturas' ? `<p>Sua candidatura: ${escapeHtml(proposta.status || status)}</p>` : ''}
+            ${serviceStatus ? `<p>Status do serviço: ${escapeHtml(serviceStatus.replace(/_/g, ' '))}</p>` : ''}
           </div>
           <div class="project-management-actions">
             <a href="detalhes-projeto.html?id=${encodeURIComponent(projeto.id)}"><i class="fa-regular fa-eye"></i> Detalhes</a>
@@ -1442,12 +1446,12 @@ function renderizarHistoricoProjetos(container, itens) {
       <article class="project-management-card">
         <div class="project-management-copy">
           <h3>${escapeHtml(item.titulo || 'Projeto sem título')}</h3>
-          <span class="project-management-status">${escapeHtml(item.status || 'sem status')}</span>
+          <span class="project-management-status">${escapeHtml(item.statusServico || item.status || 'sem status')}</span>
           <p>${escapeHtml(item.papelRotulo || item.papel)} · Movido ao histórico em ${escapeHtml(data)}</p>
         </div>
         <div class="project-management-actions">
           <a href="detalhes-projeto.html?id=${encodeURIComponent(item.id)}"><i class="fa-regular fa-eye"></i> Ver projeto</a>
-          ${String(item.status || '').toLowerCase() === 'concluido'
+          ${String(item.statusServico || '').toLowerCase() === 'quitado_concluido'
             ? `<button type="button" data-add-portfolio="${escapeHtml(item.id)}"><i class="fa-solid fa-folder-plus"></i> Adicionar ao Portfólio</button>`
             : ''}
         </div>
@@ -4093,54 +4097,68 @@ function renderizarPainelAcordoChat(card, acordo) {
     const souCriador = meuId === Number(acordo.criador_id);
     const souFreelancer = meuId === Number(acordo.freelancer_id);
     const confirmadoPorMim = souCriador ? acordo.confirmado_criador_em : acordo.confirmado_freelancer_em;
-    const confirmadoOutro = souCriador ? acordo.confirmado_freelancer_em : acordo.confirmado_criador_em;
-    const podeConfirmarExecucao = souCriador
-      ? !acordo.confirmado_execucao_criador_em
-      : !acordo.confirmado_execucao_freelancer_em;
+    const statusServico = acordo.status_servico || 'em_negociacao';
+    const confirmadoServicoPorMim = souCriador
+      ? acordo.confirmou_servico_criador_em
+      : acordo.confirmou_servico_freelancer_em;
+    const confirmadoQuitacaoPorMim = souCriador
+      ? acordo.confirmou_quitacao_criador_em
+      : acordo.confirmou_quitacao_freelancer_em;
+    const ambasConfirmaramServico = Boolean(
+      acordo.confirmou_servico_criador_em && acordo.confirmou_servico_freelancer_em
+    );
     const modalidade = acordo.modalidade === 'presencial' ? 'presencial' : 'digital';
-    const etapasHtml = (data.etapas || []).map(etapa => `
-      <li><strong>${escapeHtml(String(etapa.etapa).replace(/_/g, ' '))}</strong> · ${escapeHtml(etapa.usuario_nome || 'FreeLink')}
-        <small>${escapeHtml(etapa.descricao || '')} — ${escapeHtml(new Date(etapa.criado_em).toLocaleString('pt-BR'))}</small>
-      </li>`).join('');
+    const podeEditar = statusServico === 'em_negociacao';
     const acoesEtapa = acordo.status === 'ATIVO'
       ? '<button type="button" class="btn-accept-proposal" data-acordo-acao="iniciar">Iniciar execução</button>'
       : acordo.status === 'EM_EXECUCAO' && modalidade === 'digital' && souFreelancer
         ? '<label class="chat-agreement-note">Registro de entrega<textarea id="acordo-entrega-nota" required maxlength="3000" placeholder="Descreva a entrega realizada"></textarea></label><button type="button" class="btn-accept-proposal" data-acordo-acao="registrar_entrega">Registrar entrega</button>'
-        : acordo.status === 'ENTREGA_REGISTRADA' && modalidade === 'digital' && souCriador
-          ? '<button type="button" class="btn-accept-proposal" data-acordo-acao="confirmar_entrega">Confirmar entrega e concluir</button>'
-          : acordo.status === 'EM_EXECUCAO' && modalidade === 'presencial' && podeConfirmarExecucao
-            ? '<button type="button" class="btn-accept-proposal" data-acordo-acao="confirmar_execucao">Confirmar execução no local</button>'
-            : '';
+        : '';
+    const acoesFinais = ['em_andamento', 'aguardando_quitacao'].includes(statusServico)
+      ? `${confirmadoServicoPorMim ? '' : '<button type="button" class="btn-accept-proposal" data-acordo-acao="confirmar_servico">Confirmar serviço concluído</button>'}
+         ${statusServico === 'aguardando_quitacao' && ambasConfirmaramServico && !confirmadoQuitacaoPorMim ? '<button type="button" class="btn-accept-proposal" data-acordo-acao="confirmar_quitacao">Confirmar acerto / sem pendências</button>' : ''}`
+      : '';
+    const rotulosStatus = {
+      em_negociacao: 'Em negociação',
+      em_andamento: 'Em andamento',
+      aguardando_quitacao: 'Aguardando confirmações finais',
+      quitado_concluido: 'Quitado e concluído'
+    };
 
   card.innerHTML = `
       <div class="chat-agreement-heading">
         <strong><i class="fa-solid fa-handshake"></i> Resumo do Acordo</strong>
-        <span>${escapeHtml(String(acordo.status).replace(/_/g, ' '))}</span>
+        <span>${escapeHtml(rotulosStatus[statusServico] || statusServico)}</span>
       </div>
       <form id="chatAgreementForm" class="chat-agreement-form">
-        <label>Escopo<textarea name="escopo" required maxlength="10000">${escapeHtml(acordo.escopo || '')}</textarea></label>
+        <label>Escopo<textarea name="escopo" required maxlength="10000" ${podeEditar ? '' : 'readonly'}>${escapeHtml(acordo.escopo || '')}</textarea></label>
         <div class="chat-agreement-fields">
-          <label>Valor combinado (R$)<input name="valor" type="number" min="0.01" step="0.01" required value="${formatarValorAcordo(acordo.valor_acordado)}"></label>
-          <label>Prazo/data<input name="prazo" maxlength="160" required value="${escapeHtml(acordo.prazo || '')}"></label>
-          <label>Modalidade<select name="modalidade"><option value="digital" ${modalidade === 'digital' ? 'selected' : ''}>Digital</option><option value="presencial" ${modalidade === 'presencial' ? 'selected' : ''}>Presencial</option></select></label>
+          <label>Valor combinado (R$)<input name="valor" type="number" min="0.01" step="0.01" required value="${formatarValorAcordo(acordo.valor_acordado)}" ${podeEditar ? '' : 'readonly'}></label>
+          <label>Prazo/data<input name="prazo" maxlength="160" required value="${escapeHtml(acordo.prazo || '')}" ${podeEditar ? '' : 'readonly'}></label>
+          <label>Modalidade<select name="modalidade" ${podeEditar ? '' : 'disabled'}><option value="digital" ${modalidade === 'digital' ? 'selected' : ''}>Digital</option><option value="presencial" ${modalidade === 'presencial' ? 'selected' : ''}>Presencial</option></select></label>
         </div>
         <p>${escapeHtml(souCriador ? 'Você' : 'Contratante')}: ${acordo.confirmado_criador_em ? 'confirmou' : 'aguardando'} · Freelancer: ${acordo.confirmado_freelancer_em ? 'confirmou' : 'aguardando'}</p>
-        <button type="submit" class="social-btn">Salvar resumo</button>
+        <p class="chat-service-confirmations">Serviço: contratante ${acordo.confirmou_servico_criador_em ? 'confirmou' : 'aguardando'} · freelancer ${acordo.confirmou_servico_freelancer_em ? 'confirmou' : 'aguardando'}<br>
+        Acerto: contratante ${acordo.confirmou_quitacao_criador_em ? 'confirmou' : 'aguardando'} · freelancer ${acordo.confirmou_quitacao_freelancer_em ? 'confirmou' : 'aguardando'}</p>
+        ${podeEditar ? '<button type="submit" class="social-btn">Salvar resumo</button>' : ''}
         ${acordo.status === 'AGUARDANDO_CONFIRMACOES' && !confirmadoPorMim ? '<button type="button" class="btn-accept-proposal" data-acordo-acao="confirmar">Confirmar este acordo</button>' : ''}
         ${acoesEtapa}
+        ${acoesFinais}
         <p class="chat-agreement-payment-note">O pagamento é combinado e realizado diretamente entre as partes. O FreeLink não custodia valores.</p>
       </form>`;
 
   const agreementForm = card.querySelector('#chatAgreementForm');
-  agreementForm.addEventListener('submit', async event => {
-    event.preventDefault();
-    await enviarAcaoAcordoChat(projetoId, 'editar', {
-      escopo: agreementForm.elements.escopo.value,
-      valor: agreementForm.elements.valor.value,
-      prazo: agreementForm.elements.prazo.value,
-      modalidade: agreementForm.elements.modalidade.value
+  if (podeEditar) {
+    agreementForm.addEventListener('submit', async event => {
+      event.preventDefault();
+      await enviarAcaoAcordoChat(projetoId, 'editar', {
+        escopo: agreementForm.elements.escopo.value,
+        valor: agreementForm.elements.valor.value,
+        prazo: agreementForm.elements.prazo.value,
+        modalidade: agreementForm.elements.modalidade.value
+      });
     });
-  });
+  }
   card.querySelectorAll('[data-acordo-acao]').forEach(button => {
     button.addEventListener('click', async () => {
       const acao = button.dataset.acordoAcao;
@@ -4208,10 +4226,13 @@ function renderizarHistoricoAcordoChat() {
     const term = item.prazo ? ` · ${escapeHtml(item.prazo)}` : '';
     const mode = item.modalidade ? ` · ${item.modalidade === 'presencial' ? 'Presencial' : 'Digital'}` : '';
     const status = item.status ? ` · ${escapeHtml(String(item.status).replace(/_/g, ' '))}` : '';
+    const statusServico = item.status_servico
+      ? ` · Serviço: ${escapeHtml(String(item.status_servico).replace(/_/g, ' '))}`
+      : '';
     return `<article class="chat-history-item">
       <h4>${escapeHtml(String(item.evento || item.etapa || 'Atualização').replace(/_/g, ' '))}</h4>
       <p>${escapeHtml(item.descricao || '')}</p>
-      <small>${escapeHtml(item.usuario_nome || item.remetente_nome || 'FreeLink')} · ${escapeHtml(formatarDataHistoricoAcordo(item.criado_em))}${value}${term}${mode}${status}</small>
+      <small>${escapeHtml(item.usuario_nome || item.remetente_nome || 'FreeLink')} · ${escapeHtml(formatarDataHistoricoAcordo(item.criado_em))}${value}${term}${mode}${status}${statusServico}</small>
     </article>`;
   }).join('')}</div>`;
 }
@@ -4328,6 +4349,8 @@ async function enviarAcaoAcordoChat(projetoId, acao, payload) {
     ? `/api/projetos/${encodeURIComponent(projetoId)}/acordo`
     : acao === 'confirmar'
       ? `/api/projetos/${encodeURIComponent(projetoId)}/acordo/confirmar`
+    : ['confirmar_servico', 'confirmar_quitacao'].includes(acao)
+      ? `/api/projetos/${encodeURIComponent(projetoId)}/acordo/confirmacoes-finais`
       : `/api/projetos/${encodeURIComponent(projetoId)}/acordo/etapas`;
   try {
     const response = await fetch(endpoint, {
@@ -4340,11 +4363,18 @@ async function enviarAcaoAcordoChat(projetoId, acao, payload) {
       showToast(data.erro || 'Não foi possível atualizar o acordo.', 'error');
       return;
     }
-    showToast(acao === 'editar' && data.exigeNovaConfirmacao
-      ? 'Resumo alterado. As duas partes precisam confirmar novamente.'
-      : 'Acordo atualizado.', 'success');
+    const mensagemSucesso = data.acordo && data.acordo.status_servico === 'quitado_concluido'
+      ? 'Serviço quitado e concluído pelas duas partes.'
+      : acao === 'confirmar_servico'
+        ? 'Confirmação do serviço concluído registrada.'
+        : acao === 'confirmar_quitacao'
+          ? 'Confirmação de acerto registrada.'
+          : acao === 'editar' && data.exigeNovaConfirmacao
+            ? 'Resumo alterado. As duas partes precisam confirmar novamente.'
+            : 'Acordo atualizado.';
+    showToast(mensagemSucesso, 'success');
     await carregarAcordoChat(projetoId);
-    if (data.acordo && data.acordo.status === 'CONCLUIDO') await sincronizarProjetosComServidor();
+    if (data.acordo && data.acordo.status_servico === 'quitado_concluido') await sincronizarProjetosComServidor();
   } catch (erro) {
     console.error('Erro ao atualizar o acordo:', erro);
     showToast('Falha de conexão ao atualizar o acordo.', 'error');

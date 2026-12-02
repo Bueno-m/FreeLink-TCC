@@ -3688,6 +3688,14 @@ body,
   font-size: 12px;
 }
 
+.chat-service-confirmations {
+  padding: 9px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-input);
+  line-height: 1.6;
+}
+
 .chat-agreement-history ol {
   margin: 6px 0 0;
   padding-left: 18px;

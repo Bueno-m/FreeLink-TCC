@@ -7,6 +7,7 @@ const { contemTermoExplicito, contemConteudoProibidoChat } = require('./js/chat-
 const paymentGateway = require('./services/paymentGateway');
 const { extractHistoricalProjectReviews } = require('./services/historicalReviews');
 const { proposalBelongsToUser } = require('./services/projectManagement');
+const { SERVICE_STATUSES, deriveServiceStatus } = require('./services/serviceCompletion');
 const {
     criarTokenRedefinicao,
     validarFormatoTokenRedefinicao,
@@ -113,8 +114,8 @@ async function registrarHistoricoAcordo(client, {
 }) {
     await client.query(
         `INSERT INTO ACORDO_HISTORICO
-         (projeto_id, usuario_id, proposta_id, evento, descricao, escopo, valor, prazo, modalidade, status)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+         (projeto_id, usuario_id, proposta_id, evento, descricao, escopo, valor, prazo, modalidade, status, status_servico)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
         [
             projetoId,
             usuarioId || null,
@@ -125,7 +126,8 @@ async function registrarHistoricoAcordo(client, {
             snapshot.valor_acordado ?? snapshot.valor ?? null,
             snapshot.prazo ?? null,
             snapshot.modalidade ?? null,
-            snapshot.status ?? null
+            snapshot.status ?? null,
+            snapshot.status_servico ?? null
         ]
     );
 }
@@ -1509,7 +1511,8 @@ app.get('/api/gestao/projetos', autenticar, async (req, res) => {
 
         if (visao === 'historico') {
             const { rows } = await db.query(
-                `SELECT h.projeto_id, h.papel, h.oculto_em, p.dados_json, a.status AS acordo_status
+                `SELECT h.projeto_id, h.papel, h.oculto_em, p.dados_json,
+                        a.status AS acordo_status, a.status_servico
                  FROM PROJETO_LISTA_OCULTA h
                  JOIN PLATAFORMA_PROJETO p ON p.id = h.projeto_id
                  LEFT JOIN ACORDO_PROJETO a ON a.projeto_id = h.projeto_id
@@ -1521,8 +1524,7 @@ app.get('/api/gestao/projetos', autenticar, async (req, res) => {
                 const projeto = lerPerfil(row.dados_json);
                 const proposta = (Array.isArray(projeto.listaPropostas) ? projeto.listaPropostas : [])
                     .find(item => proposalBelongsToUser(item, usuario));
-                const projetoConcluido = String(row.acordo_status || '').toUpperCase() === 'CONCLUIDO' ||
-                    String(projeto.statusContratacao || '').toLowerCase() === 'concluido';
+                const projetoConcluido = row.status_servico === SERVICE_STATUSES.COMPLETED;
                 return {
                     id: row.projeto_id,
                     titulo: String(projeto.titulo || 'Projeto sem título'),
@@ -1533,6 +1535,7 @@ app.get('/api/gestao/projetos', autenticar, async (req, res) => {
                         : row.papel === 'candidatura'
                         ? String(proposta && proposta.status || projeto.statusContratacao || 'pendente')
                         : String(projeto.statusContratacao || 'aberto'),
+                    statusServico: row.status_servico || null,
                     ocultoEm: row.oculto_em,
                     projeto
                 };
@@ -1540,16 +1543,16 @@ app.get('/api/gestao/projetos', autenticar, async (req, res) => {
             return res.json({ historico });
         }
 
-        const [{ rows: projetosRows }, { rows: ocultos }, { rows: acordosConcluidos }] = await Promise.all([
+        const [{ rows: projetosRows }, { rows: ocultos }, { rows: acordos }] = await Promise.all([
             db.query('SELECT id, dados_json, criador_id, criado_em FROM PLATAFORMA_PROJETO ORDER BY criado_em DESC, id DESC'),
             db.query(
                 'SELECT projeto_id, papel FROM PROJETO_LISTA_OCULTA WHERE usuario_id = $1',
                 [req.idUsuario]
             ),
-            db.query("SELECT projeto_id FROM ACORDO_PROJETO WHERE status = 'CONCLUIDO'")
+            db.query('SELECT projeto_id, status_servico FROM ACORDO_PROJETO')
         ]);
         const ocultosSet = new Set(ocultos.map(row => `${row.projeto_id}:${row.papel}`));
-        const acordosConcluidosSet = new Set(acordosConcluidos.map(row => String(row.projeto_id)));
+        const acordosPorProjeto = new Map(acordos.map(row => [String(row.projeto_id), row.status_servico]));
         const projetos = [];
         for (const row of projetosRows) {
             const projeto = lerPerfil(row.dados_json);
@@ -1558,7 +1561,8 @@ app.get('/api/gestao/projetos', autenticar, async (req, res) => {
             const propostas = Array.isArray(projeto.listaPropostas) ? projeto.listaPropostas : [];
             const eDono = String(row.criador_id || '') === String(req.idUsuario) ||
                 usuarioEhDonoProjeto(projeto, usuario);
-            const statusProjeto = acordosConcluidosSet.has(String(row.id))
+            const statusServico = acordosPorProjeto.get(String(row.id)) || null;
+            const statusProjeto = statusServico === SERVICE_STATUSES.COMPLETED
                 ? 'concluido'
                 : String(projeto.statusContratacao || 'aberto');
             const propostasUsuario = propostas.filter(item => item && (
@@ -1570,6 +1574,7 @@ app.get('/api/gestao/projetos', autenticar, async (req, res) => {
                     ...projeto,
                     papel: 'publicado',
                     status: statusProjeto,
+                    statusServico,
                     quantidadePropostas: propostas.length,
                     criadoEm: row.criado_em
                 });
@@ -1582,6 +1587,7 @@ app.get('/api/gestao/projetos', autenticar, async (req, res) => {
                     status: statusProjeto.toLowerCase() === 'concluido'
                         ? 'concluido'
                         : String(proposta.status || 'pendente'),
+                    statusServico,
                     proposta,
                     chatId: `chat_${row.id}_${proposta.id}`
                 });
@@ -1672,28 +1678,24 @@ app.post('/api/portfolio', autenticar, async (req, res) => {
     try {
         await inicializacaoTabelasExtra;
         const { rows } = await db.query(
-            'SELECT dados_json, criador_id FROM PLATAFORMA_PROJETO WHERE id = $1',
+            'SELECT id FROM PLATAFORMA_PROJETO WHERE id = $1',
             [projetoId]
         );
         if (!rows.length) return res.status(404).json({ erro: 'Projeto não encontrado.' });
         const usuario = await carregarUsuarioReq(req.idUsuario);
-        const projeto = lerPerfil(rows[0].dados_json);
         if (!usuario) return res.status(401).json({ erro: 'Usuário inválido.' });
-        if (!projeto.criadorId && rows[0].criador_id) projeto.criadorId = 'db_' + rows[0].criador_id;
 
         const { rows: acordoRows } = await db.query(
-            'SELECT status, criador_id, freelancer_id FROM ACORDO_PROJETO WHERE projeto_id = $1',
+            'SELECT status_servico, criador_id, freelancer_id FROM ACORDO_PROJETO WHERE projeto_id = $1',
             [projetoId]
         );
-        const concluido = String(projeto.statusContratacao || '').toLowerCase() === 'concluido' ||
-            acordoRows.some(agreement => String(agreement.status).toUpperCase() === 'CONCLUIDO');
-        const eDono = String(rows[0].criador_id || '') === String(req.idUsuario) ||
-            usuarioEhDonoProjeto(projeto, usuario);
-        const freelancerNoAcordo = acordoRows.some(agreement =>
-            String(agreement.status).toUpperCase() === 'CONCLUIDO' &&
-            Number(agreement.freelancer_id) === Number(req.idUsuario)
+        const acordoConcluido = acordoRows.find(agreement =>
+            agreement.status_servico === SERVICE_STATUSES.COMPLETED
         );
-        if (!concluido || (!eDono && !freelancerNoAcordo && !usuarioEhFreelancerProjeto(projeto, usuario))) {
+        const participanteDoAcordo = acordoConcluido &&
+            [Number(acordoConcluido.criador_id), Number(acordoConcluido.freelancer_id)]
+                .includes(Number(req.idUsuario));
+        if (!acordoConcluido || !participanteDoAcordo) {
             return res.status(403).json({ erro: 'Somente os participantes de um projeto concluído podem adicioná-lo ao portfólio.' });
         }
 
@@ -2392,9 +2394,9 @@ app.put('/api/projetos/:id/acordo', autenticar, async (req, res) => {
             await client.query('ROLLBACK');
             return res.status(403).json({ erro: 'Você não participa deste acordo.' });
         }
-        if (atual.status === 'CONCLUIDO') {
+        if (atual.status_servico !== SERVICE_STATUSES.NEGOTIATION) {
             await client.query('ROLLBACK');
-            return res.status(409).json({ erro: 'Um acordo concluído não pode ser alterado.' });
+            return res.status(409).json({ erro: 'O resumo do acordo não pode ser alterado após o início do serviço.' });
         }
         const mudou = atual.escopo !== escopo || Number(atual.valor_acordado) !== valor ||
             atual.prazo !== prazo || atual.modalidade !== modalidade;
@@ -2403,9 +2405,12 @@ app.put('/api/projetos/:id/acordo', autenticar, async (req, res) => {
                 `UPDATE ACORDO_PROJETO SET escopo = $2, valor_acordado = $3, prazo = $4, modalidade = $5,
                     confirmado_criador_em = NULL, confirmado_freelancer_em = NULL,
                     confirmado_execucao_criador_em = NULL, confirmado_execucao_freelancer_em = NULL,
+                    confirmou_servico_criador_em = NULL, confirmou_servico_freelancer_em = NULL,
+                    confirmou_quitacao_criador_em = NULL, confirmou_quitacao_freelancer_em = NULL,
+                    quitado_concluido_em = NULL, status_servico = $6,
                     status = 'AGUARDANDO_CONFIRMACOES', atualizado_em = CURRENT_TIMESTAMP
                  WHERE projeto_id = $1`,
-                [projetoId, escopo, valor, prazo, modalidade]
+                [projetoId, escopo, valor, prazo, modalidade, SERVICE_STATUSES.NEGOTIATION]
             );
             await client.query(
                 `INSERT INTO ACORDO_ETAPA (projeto_id, usuario_id, etapa, descricao)
@@ -2516,31 +2521,44 @@ app.post('/api/projetos/:id/acordo/etapas', autenticar, async (req, res) => {
                 await client.query('ROLLBACK');
                 return res.status(409).json({ erro: 'As duas partes precisam confirmar o acordo antes do início.' });
             }
-            await client.query(`UPDATE ACORDO_PROJETO SET status = 'EM_EXECUCAO', atualizado_em = CURRENT_TIMESTAMP WHERE projeto_id = $1`, [projetoId]);
+            await client.query(
+                `UPDATE ACORDO_PROJETO SET status = 'EM_EXECUCAO', status_servico = $2,
+                    atualizado_em = CURRENT_TIMESTAMP WHERE projeto_id = $1`,
+                [projetoId, SERVICE_STATUSES.IN_PROGRESS]
+            );
         } else if (acao === 'registrar_entrega') {
             if (acordo.modalidade !== 'digital' || !ehFreelancer || acordo.status !== 'EM_EXECUCAO' || !descricao) {
                 await client.query('ROLLBACK');
                 return res.status(409).json({ erro: 'Somente o freelancer pode registrar uma entrega descrita em um acordo digital em execução.' });
             }
-            await client.query(`UPDATE ACORDO_PROJETO SET status = 'ENTREGA_REGISTRADA', atualizado_em = CURRENT_TIMESTAMP WHERE projeto_id = $1`, [projetoId]);
+            await client.query(
+                `UPDATE ACORDO_PROJETO SET status = 'ENTREGA_REGISTRADA',
+                    status_servico = $2, atualizado_em = CURRENT_TIMESTAMP WHERE projeto_id = $1`,
+                [projetoId, SERVICE_STATUSES.AWAITING_SETTLEMENT]
+            );
         } else if (acao === 'confirmar_entrega') {
             if (acordo.modalidade !== 'digital' || !ehCriador || acordo.status !== 'ENTREGA_REGISTRADA') {
                 await client.query('ROLLBACK');
                 return res.status(409).json({ erro: 'A entrega digital só pode ser confirmada pelo contratante após o registro do freelancer.' });
             }
-            await client.query(`UPDATE ACORDO_PROJETO SET status = 'CONCLUIDO', atualizado_em = CURRENT_TIMESTAMP WHERE projeto_id = $1`, [projetoId]);
+            await client.query(
+                `UPDATE ACORDO_PROJETO SET
+                    confirmou_servico_criador_em = COALESCE(confirmou_servico_criador_em, CURRENT_TIMESTAMP),
+                    status_servico = $2, atualizado_em = CURRENT_TIMESTAMP WHERE projeto_id = $1`,
+                [projetoId, SERVICE_STATUSES.AWAITING_SETTLEMENT]
+            );
         } else if (acao === 'confirmar_execucao') {
             if (acordo.modalidade !== 'presencial' || acordo.status !== 'EM_EXECUCAO') {
                 await client.query('ROLLBACK');
                 return res.status(409).json({ erro: 'A confirmação no local exige um acordo presencial em execução.' });
             }
             const coluna = ehCriador ? 'confirmado_execucao_criador_em' : 'confirmado_execucao_freelancer_em';
-            const outroConfirmou = ehCriador ? Boolean(acordo.confirmado_execucao_freelancer_em) : Boolean(acordo.confirmado_execucao_criador_em);
-            const novoStatus = outroConfirmou ? 'CONCLUIDO' : 'EM_EXECUCAO';
+            const colunaServico = ehCriador ? 'confirmou_servico_criador_em' : 'confirmou_servico_freelancer_em';
             await client.query(
                 `UPDATE ACORDO_PROJETO SET ${coluna} = COALESCE(${coluna}, CURRENT_TIMESTAMP),
-                    status = $2, atualizado_em = CURRENT_TIMESTAMP WHERE projeto_id = $1`,
-                [projetoId, novoStatus]
+                    ${colunaServico} = COALESCE(${colunaServico}, CURRENT_TIMESTAMP),
+                    status_servico = $2, atualizado_em = CURRENT_TIMESTAMP WHERE projeto_id = $1`,
+                [projetoId, SERVICE_STATUSES.AWAITING_SETTLEMENT]
             );
         } else {
             await client.query('ROLLBACK');
@@ -2559,16 +2577,6 @@ app.post('/api/projetos/:id/acordo/etapas', autenticar, async (req, res) => {
             descricao: descricao || `Etapa registrada: ${acao}.`,
             snapshot: acordoHistorico[0]
         });
-        const { rows: projetoRows } = await client.query('SELECT dados_json FROM PLATAFORMA_PROJETO WHERE id = $1 FOR UPDATE', [projetoId]);
-        if (projetoRows.length) {
-            const projeto = lerPerfil(projetoRows[0].dados_json);
-            const { rows: acordoAtualizado } = await client.query('SELECT status FROM ACORDO_PROJETO WHERE projeto_id = $1', [projetoId]);
-            if (acordoAtualizado[0].status === 'CONCLUIDO') {
-                projeto.statusContratacao = 'concluido';
-                projeto.entregaStatus = 'CONCLUIDO';
-                await client.query('UPDATE PLATAFORMA_PROJETO SET dados_json = $1, atualizado_em = CURRENT_TIMESTAMP WHERE id = $2', [JSON.stringify(projeto), projetoId]);
-            }
-        }
         const { rows: atualizado } = await client.query('SELECT * FROM ACORDO_PROJETO WHERE projeto_id = $1', [projetoId]);
         await client.query('COMMIT');
         return res.json({ acordo: atualizado[0] });
@@ -2576,6 +2584,113 @@ app.post('/api/projetos/:id/acordo/etapas', autenticar, async (req, res) => {
         await client.query('ROLLBACK').catch(() => {});
         console.error('Erro ao registrar etapa do acordo:', erro.message);
         return res.status(500).json({ erro: 'Erro ao registrar etapa do acordo.' });
+    } finally {
+        client.release();
+    }
+});
+
+app.post('/api/projetos/:id/acordo/confirmacoes-finais', autenticar, async (req, res) => {
+    const projetoId = String(req.params.id);
+    const acao = String((req.body || {}).acao || '');
+    if (!['confirmar_servico', 'confirmar_quitacao'].includes(acao)) {
+        return res.status(400).json({ erro: 'Ação de confirmação inválida.' });
+    }
+
+    const client = await db.connect();
+    try {
+        await inicializacaoTabelasExtra;
+        await client.query('BEGIN');
+        const { rows } = await client.query(
+            'SELECT * FROM ACORDO_PROJETO WHERE projeto_id = $1 FOR UPDATE',
+            [projetoId]
+        );
+        if (!rows.length) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ erro: 'Este projeto ainda não tem um acordo.' });
+        }
+
+        const acordo = rows[0];
+        const uid = Number(req.idUsuario);
+        const ehCriador = uid === Number(acordo.criador_id);
+        const ehFreelancer = uid === Number(acordo.freelancer_id);
+        if (!ehCriador && !ehFreelancer) {
+            await client.query('ROLLBACK');
+            return res.status(403).json({ erro: 'Você não participa deste acordo.' });
+        }
+        if (acordo.status_servico === SERVICE_STATUSES.COMPLETED) {
+            await client.query('ROLLBACK');
+            return res.status(409).json({ erro: 'O serviço já foi concluído e quitado.' });
+        }
+
+        const role = ehCriador ? 'contratante' : 'freelancer';
+        const column = acao === 'confirmar_servico'
+            ? `confirmou_servico_${ehCriador ? 'criador' : 'freelancer'}_em`
+            : `confirmou_quitacao_${ehCriador ? 'criador' : 'freelancer'}_em`;
+        if (acao === 'confirmar_servico' &&
+            ![SERVICE_STATUSES.IN_PROGRESS, SERVICE_STATUSES.AWAITING_SETTLEMENT].includes(acordo.status_servico)) {
+            await client.query('ROLLBACK');
+            return res.status(409).json({ erro: 'O serviço precisa estar em andamento antes da confirmação de conclusão.' });
+        }
+        if (acao === 'confirmar_quitacao' &&
+            (acordo.status_servico !== SERVICE_STATUSES.AWAITING_SETTLEMENT ||
+                !acordo.confirmou_servico_criador_em || !acordo.confirmou_servico_freelancer_em)) {
+            await client.query('ROLLBACK');
+            return res.status(409).json({ erro: 'Ambas as partes precisam confirmar o serviço concluído antes da quitação.' });
+        }
+        if (acordo[column]) {
+            await client.query('COMMIT');
+            return res.json({ acordo });
+        }
+
+        const confirmations = { ...acordo, [column]: true };
+        const statusServico = deriveServiceStatus(acordo.status_servico, confirmations);
+        const { rows: updated } = await client.query(
+            `UPDATE ACORDO_PROJETO SET ${column} = COALESCE(${column}, CURRENT_TIMESTAMP),
+                status_servico = $2,
+                status = CASE WHEN $2 = $3 THEN 'CONCLUIDO' ELSE status END,
+                quitado_concluido_em = CASE WHEN $2 = $3 THEN COALESCE(quitado_concluido_em, CURRENT_TIMESTAMP) ELSE quitado_concluido_em END,
+                atualizado_em = CURRENT_TIMESTAMP
+             WHERE projeto_id = $1 RETURNING *`,
+            [projetoId, statusServico, SERVICE_STATUSES.COMPLETED]
+        );
+        const descricao = acao === 'confirmar_servico'
+            ? `${role === 'contratante' ? 'Contratante' : 'Freelancer'} confirmou o serviço concluído.`
+            : `${role === 'contratante' ? 'Contratante' : 'Freelancer'} confirmou o acerto / sem pendências.`;
+        await client.query(
+            `INSERT INTO ACORDO_ETAPA (projeto_id, usuario_id, etapa, descricao)
+             VALUES ($1, $2, $3, $4)`,
+            [projetoId, uid, acao.toUpperCase(), descricao]
+        );
+        await registrarHistoricoAcordo(client, {
+            projetoId,
+            usuarioId: uid,
+            evento: acao.toUpperCase(),
+            descricao,
+            snapshot: updated[0]
+        });
+
+        if (statusServico === SERVICE_STATUSES.COMPLETED) {
+            const { rows: projetos } = await client.query(
+                'SELECT dados_json FROM PLATAFORMA_PROJETO WHERE id = $1 FOR UPDATE',
+                [projetoId]
+            );
+            if (projetos.length) {
+                const projeto = lerPerfil(projetos[0].dados_json);
+                projeto.statusContratacao = 'concluido';
+                projeto.entregaStatus = 'CONCLUIDO';
+                await client.query(
+                    'UPDATE PLATAFORMA_PROJETO SET dados_json = $1, atualizado_em = CURRENT_TIMESTAMP WHERE id = $2',
+                    [JSON.stringify(projeto), projetoId]
+                );
+            }
+        }
+
+        await client.query('COMMIT');
+        return res.json({ acordo: updated[0] });
+    } catch (erro) {
+        await client.query('ROLLBACK').catch(() => {});
+        console.error('Erro ao confirmar conclusão e quitação:', erro.message);
+        return res.status(500).json({ erro: 'Não foi possível registrar a confirmação.' });
     } finally {
         client.release();
     }
@@ -4181,11 +4296,43 @@ async function garantirTabelasExtra() {
             confirmado_freelancer_em TIMESTAMPTZ,
             confirmado_execucao_criador_em TIMESTAMPTZ,
             confirmado_execucao_freelancer_em TIMESTAMPTZ,
+            status_servico VARCHAR(32) NOT NULL DEFAULT 'em_negociacao'
+                CONSTRAINT chk_acordo_status_servico
+                CHECK (status_servico IN ('em_negociacao', 'em_andamento', 'aguardando_quitacao', 'quitado_concluido')),
+            confirmou_servico_criador_em TIMESTAMPTZ,
+            confirmou_servico_freelancer_em TIMESTAMPTZ,
+            confirmou_quitacao_criador_em TIMESTAMPTZ,
+            confirmou_quitacao_freelancer_em TIMESTAMPTZ,
+            quitado_concluido_em TIMESTAMPTZ,
             status VARCHAR(32) NOT NULL DEFAULT 'AGUARDANDO_CONFIRMACOES'
                 CHECK (status IN ('AGUARDANDO_CONFIRMACOES', 'ATIVO', 'EM_EXECUCAO', 'ENTREGA_REGISTRADA', 'CONCLUIDO')),
             criado_em TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
             atualizado_em TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
         )`,
+        `ALTER TABLE ACORDO_PROJETO ADD COLUMN IF NOT EXISTS status_servico VARCHAR(32) NOT NULL DEFAULT 'em_negociacao'`,
+        `ALTER TABLE ACORDO_PROJETO ADD COLUMN IF NOT EXISTS confirmou_servico_criador_em TIMESTAMPTZ`,
+        `ALTER TABLE ACORDO_PROJETO ADD COLUMN IF NOT EXISTS confirmou_servico_freelancer_em TIMESTAMPTZ`,
+        `ALTER TABLE ACORDO_PROJETO ADD COLUMN IF NOT EXISTS confirmou_quitacao_criador_em TIMESTAMPTZ`,
+        `ALTER TABLE ACORDO_PROJETO ADD COLUMN IF NOT EXISTS confirmou_quitacao_freelancer_em TIMESTAMPTZ`,
+        `ALTER TABLE ACORDO_PROJETO ADD COLUMN IF NOT EXISTS quitado_concluido_em TIMESTAMPTZ`,
+        `UPDATE ACORDO_PROJETO
+            SET status_servico = CASE
+                WHEN status IN ('CONCLUIDO', 'ENTREGA_REGISTRADA') THEN 'aguardando_quitacao'
+                WHEN status = 'EM_EXECUCAO' THEN 'em_andamento'
+                ELSE 'em_negociacao'
+            END
+            WHERE status_servico = 'em_negociacao' AND status IN ('CONCLUIDO', 'ENTREGA_REGISTRADA', 'EM_EXECUCAO')`,
+        `DO $$
+            BEGIN
+                IF NOT EXISTS (
+                    SELECT 1 FROM pg_constraint WHERE conname = 'chk_acordo_status_servico'
+                ) THEN
+                    ALTER TABLE ACORDO_PROJETO
+                        ADD CONSTRAINT chk_acordo_status_servico
+                        CHECK (status_servico IN ('em_negociacao', 'em_andamento', 'aguardando_quitacao', 'quitado_concluido'));
+                END IF;
+            END
+        $$`,
         `CREATE TABLE IF NOT EXISTS ACORDO_ETAPA (
             id_etapa SERIAL PRIMARY KEY,
             projeto_id VARCHAR(80) NOT NULL REFERENCES ACORDO_PROJETO(projeto_id) ON DELETE CASCADE,
@@ -4226,8 +4373,10 @@ async function garantirTabelasExtra() {
             prazo VARCHAR(160),
             modalidade VARCHAR(12),
             status VARCHAR(32),
+            status_servico VARCHAR(32),
             criado_em TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
         )`,
+        `ALTER TABLE ACORDO_HISTORICO ADD COLUMN IF NOT EXISTS status_servico VARCHAR(32)`,
         `CREATE INDEX IF NOT EXISTS idx_acordo_historico_projeto ON ACORDO_HISTORICO (projeto_id, id_historico)`,
         `UPDATE PLATAFORMA_PROJETO AS p
             SET criador_id = u.id_usuario::text

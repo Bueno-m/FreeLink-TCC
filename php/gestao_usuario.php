@@ -72,7 +72,8 @@ try {
         $usuario = gestao_usuario($pdo, $usuarioId);
         if ($visao === 'historico') {
             $query = $pdo->prepare(
-                'SELECT h.projeto_id, h.papel, h.oculto_em, p.dados_json, a.status AS acordo_status
+                'SELECT h.projeto_id, h.papel, h.oculto_em, p.dados_json,
+                        a.status AS acordo_status, a.status_servico
                  FROM PROJETO_LISTA_OCULTA h
                  JOIN PLATAFORMA_PROJETO p ON p.id = h.projeto_id
                  LEFT JOIN ACORDO_PROJETO a ON a.projeto_id = h.projeto_id
@@ -90,8 +91,7 @@ try {
                         break;
                     }
                 }
-                $projectCompleted = strtoupper((string)($row['acordo_status'] ?? '')) === 'CONCLUIDO'
-                    || strtolower((string)($project['statusContratacao'] ?? '')) === 'concluido';
+                $projectCompleted = ($row['status_servico'] ?? '') === 'quitado_concluido';
                 $items[] = [
                     'id' => $row['projeto_id'],
                     'titulo' => $project['titulo'] ?? 'Projeto sem título',
@@ -102,6 +102,7 @@ try {
                         : ($row['papel'] === 'candidatura'
                             ? ($proposal['status'] ?? $project['statusContratacao'] ?? 'pendente')
                             : ($project['statusContratacao'] ?? 'aberto')),
+                    'statusServico' => $row['status_servico'] ?? null,
                     'ocultoEm' => $row['oculto_em'],
                     'projeto' => $project,
                 ];
@@ -110,8 +111,11 @@ try {
         }
 
         $query = $pdo->query('SELECT id, dados_json, criador_id, criado_em FROM PLATAFORMA_PROJETO ORDER BY criado_em DESC');
-        $completedQuery = $pdo->query("SELECT projeto_id FROM ACORDO_PROJETO WHERE status = 'CONCLUIDO'");
-        $completed = array_fill_keys(array_column($completedQuery->fetchAll(), 'projeto_id'), true);
+        $completedQuery = $pdo->query('SELECT projeto_id, status_servico FROM ACORDO_PROJETO');
+        $serviceStatuses = [];
+        foreach ($completedQuery->fetchAll() as $agreement) {
+            $serviceStatuses[$agreement['projeto_id']] = $agreement['status_servico'];
+        }
         $hideQuery = $pdo->prepare('SELECT projeto_id, papel FROM PROJETO_LISTA_OCULTA WHERE usuario_id = :usuario');
         $hideQuery->execute([':usuario' => $usuarioId]);
         $hidden = [];
@@ -130,13 +134,15 @@ try {
                 static fn($proposal): bool => is_array($proposal)
                     && gestao_proposta_pertence($proposal, $usuarioId, (string)$usuario['email'])
             ));
-            $projectStatus = !empty($completed[$row['id']])
+            $serviceStatus = $serviceStatuses[$row['id']] ?? null;
+            $projectStatus = $serviceStatus === 'quitado_concluido'
                 ? 'concluido'
                 : ($project['statusContratacao'] ?? 'aberto');
             if ($visao === 'publicados' && $owner && empty($hidden[$row['id'] . ':publicado'])) {
                 $items[] = array_merge($project, [
                     'papel' => 'publicado',
                     'status' => $projectStatus,
+                    'statusServico' => $serviceStatus,
                     'quantidadePropostas' => count($project['listaPropostas'] ?? []),
                     'criadoEm' => $row['criado_em'],
                 ]);
@@ -147,6 +153,7 @@ try {
                     'status' => strtolower((string)$projectStatus) === 'concluido'
                         ? 'concluido'
                         : ($proposal['status'] ?? 'pendente'),
+                    'statusServico' => $serviceStatus,
                     'proposta' => $proposal,
                     'chatId' => 'chat_' . $row['id'] . '_' . ($proposal['id'] ?? ''),
                 ]);
@@ -220,21 +227,14 @@ try {
         $project = json_decode((string)$row['dados_json'], true);
         $project = is_array($project) ? $project : [];
         $agreementQuery = $pdo->prepare(
-            "SELECT status, freelancer_id FROM ACORDO_PROJETO WHERE projeto_id = :projeto AND status = 'CONCLUIDO'"
+            "SELECT status_servico, criador_id, freelancer_id FROM ACORDO_PROJETO
+             WHERE projeto_id = :projeto AND status_servico = 'quitado_concluido'"
         );
         $agreementQuery->execute([':projeto' => $projetoId]);
         $agreement = $agreementQuery->fetch();
-        $completed = strtolower((string)($project['statusContratacao'] ?? '')) === 'concluido' || (bool)$agreement;
-        $owner = gestao_e_dono($project, $row, $usuarioId, (string)$usuario['email']);
-        $freelancerAccepted = $agreement && (int)$agreement['freelancer_id'] === $usuarioId;
-        foreach (($project['listaPropostas'] ?? []) as $proposal) {
-            if (is_array($proposal) && gestao_proposta_pertence($proposal, $usuarioId, (string)$usuario['email']) &&
-                strtolower((string)($proposal['status'] ?? '')) === 'aceita') {
-                $freelancerAccepted = true;
-                break;
-            }
-        }
-        if (!$completed || (!$owner && !$freelancerAccepted)) {
+        $isParticipant = $agreement &&
+            in_array($usuarioId, [(int)$agreement['criador_id'], (int)$agreement['freelancer_id']], true);
+        if (!$isParticipant) {
             api_responder(403, ['erro' => 'Somente os participantes de um projeto concluído podem adicioná-lo ao portfólio.']);
         }
         $insert = $pdo->prepare(

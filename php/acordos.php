@@ -33,8 +33,8 @@ function registrar_historico_acordo(PDO $pdo, array $acordo, int $usuarioId, str
 {
     $statement = $pdo->prepare(
         'INSERT INTO ACORDO_HISTORICO
-         (projeto_id, usuario_id, proposta_id, evento, descricao, escopo, valor, prazo, modalidade, status)
-         VALUES (:projeto, :usuario, :proposta, :evento, :descricao, :escopo, :valor, :prazo, :modalidade, :status)'
+         (projeto_id, usuario_id, proposta_id, evento, descricao, escopo, valor, prazo, modalidade, status, status_servico)
+         VALUES (:projeto, :usuario, :proposta, :evento, :descricao, :escopo, :valor, :prazo, :modalidade, :status, :status_servico)'
     );
     $statement->execute([
         ':projeto' => $acordo['projeto_id'],
@@ -47,6 +47,7 @@ function registrar_historico_acordo(PDO $pdo, array $acordo, int $usuarioId, str
         ':prazo' => $acordo['prazo'] ?? null,
         ':modalidade' => $acordo['modalidade'] ?? null,
         ':status' => $acordo['status'] ?? null,
+        ':status_servico' => $acordo['status_servico'] ?? null,
     ]);
 }
 
@@ -133,9 +134,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'PUT') {
         }
 
         validar_participante($acordo, $usuarioId);
-        if ($acordo['status'] === 'CONCLUIDO') {
+        if (($acordo['status_servico'] ?? 'em_negociacao') !== 'em_negociacao') {
             $pdo->rollBack();
-            api_responder(409, ['erro' => 'Um acordo concluído não pode ser alterado.']);
+            api_responder(409, ['erro' => 'O resumo do acordo não pode ser alterado após o início do serviço.']);
         }
         $changed = $acordo['escopo'] !== $escopo || (float)$acordo['valor_acordado'] !== (float)$valor ||
             $acordo['prazo'] !== $prazo || $acordo['modalidade'] !== $modalidade;
@@ -144,6 +145,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'PUT') {
                 "UPDATE ACORDO_PROJETO SET escopo = :escopo, valor_acordado = :valor, prazo = :prazo,
                     modalidade = :modalidade, confirmado_criador_em = NULL, confirmado_freelancer_em = NULL,
                     confirmado_execucao_criador_em = NULL, confirmado_execucao_freelancer_em = NULL,
+                    confirmou_servico_criador_em = NULL, confirmou_servico_freelancer_em = NULL,
+                    confirmou_quitacao_criador_em = NULL, confirmou_quitacao_freelancer_em = NULL,
+                    quitado_concluido_em = NULL, status_servico = 'em_negociacao',
                     status = 'AGUARDANDO_CONFIRMACOES'
                  WHERE projeto_id = :projeto"
             );
@@ -187,9 +191,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             api_responder(404, ['erro' => 'Este projeto ainda não tem um acordo.']);
         }
         validar_participante($acordo, $usuarioId);
-        if ($acordo['status'] === 'CONCLUIDO') {
+        if (($acordo['status_servico'] ?? 'em_negociacao') === 'quitado_concluido') {
             $pdo->rollBack();
             api_responder(409, ['erro' => 'Este acordo já foi concluído.']);
+        }
+        if ($acordo['status'] === 'CONCLUIDO' &&
+            !in_array($action, ['confirmar_servico', 'confirmar_quitacao'], true)) {
+            $pdo->rollBack();
+            api_responder(409, ['erro' => 'O serviço já aguarda as confirmações finais.']);
         }
 
         if ($action === 'confirmar') {
@@ -204,7 +213,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $pdo->rollBack();
                 api_responder(409, ['erro' => 'As duas partes precisam confirmar o acordo antes do início.']);
             }
-            $update = $pdo->prepare("UPDATE ACORDO_PROJETO SET status = 'EM_EXECUCAO' WHERE projeto_id = :projeto");
+            $update = $pdo->prepare("UPDATE ACORDO_PROJETO SET status = 'EM_EXECUCAO', status_servico = 'em_andamento' WHERE projeto_id = :projeto");
             $update->execute([':projeto' => $projetoId]);
             $historyDescription = 'Execução iniciada.';
         } elseif ($action === 'registrar_entrega') {
@@ -213,7 +222,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $pdo->rollBack();
                 api_responder(409, ['erro' => 'Somente o freelancer pode descrever uma entrega digital em execução.']);
             }
-            $update = $pdo->prepare("UPDATE ACORDO_PROJETO SET status = 'ENTREGA_REGISTRADA' WHERE projeto_id = :projeto");
+            $update = $pdo->prepare(
+                "UPDATE ACORDO_PROJETO SET status = 'ENTREGA_REGISTRADA',
+                    status_servico = 'aguardando_quitacao' WHERE projeto_id = :projeto"
+            );
             $update->execute([':projeto' => $projetoId]);
             $historyDescription = $description;
         } elseif ($action === 'confirmar_entrega') {
@@ -222,9 +234,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $pdo->rollBack();
                 api_responder(409, ['erro' => 'O contratante confirma a entrega digital após o registro do freelancer.']);
             }
-            $update = $pdo->prepare("UPDATE ACORDO_PROJETO SET status = 'CONCLUIDO' WHERE projeto_id = :projeto");
+            $update = $pdo->prepare(
+                "UPDATE ACORDO_PROJETO SET
+                    confirmou_servico_criador_em = COALESCE(confirmou_servico_criador_em, CURRENT_TIMESTAMP),
+                    status_servico = 'aguardando_quitacao' WHERE projeto_id = :projeto"
+            );
             $update->execute([':projeto' => $projetoId]);
-            $historyDescription = 'Entrega digital confirmada; projeto concluído.';
+            $historyDescription = 'Contratante confirmou o serviço concluído; aguardando confirmação de acerto das partes.';
         } elseif ($action === 'confirmar_execucao') {
             if ($acordo['modalidade'] !== 'presencial' || $acordo['status'] !== 'EM_EXECUCAO') {
                 $pdo->rollBack();
@@ -232,11 +248,65 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             $isCreator = (int)$acordo['criador_id'] === $usuarioId;
             $column = $isCreator ? 'confirmado_execucao_criador_em' : 'confirmado_execucao_freelancer_em';
-            $otherColumn = $isCreator ? 'confirmado_execucao_freelancer_em' : 'confirmado_execucao_criador_em';
-            $status = !empty($acordo[$otherColumn]) ? 'CONCLUIDO' : 'EM_EXECUCAO';
-            $update = $pdo->prepare("UPDATE ACORDO_PROJETO SET {$column} = COALESCE({$column}, CURRENT_TIMESTAMP), status = :status WHERE projeto_id = :projeto");
-            $update->execute([':status' => $status, ':projeto' => $projetoId]);
-            $historyDescription = $description !== '' ? $description : 'Execução presencial confirmada no local.';
+            $serviceColumn = $isCreator ? 'confirmou_servico_criador_em' : 'confirmou_servico_freelancer_em';
+            $update = $pdo->prepare(
+                "UPDATE ACORDO_PROJETO SET {$column} = COALESCE({$column}, CURRENT_TIMESTAMP),
+                    {$serviceColumn} = COALESCE({$serviceColumn}, CURRENT_TIMESTAMP),
+                    status_servico = 'aguardando_quitacao' WHERE projeto_id = :projeto"
+            );
+            $update->execute([':projeto' => $projetoId]);
+            $historyDescription = $description !== '' ? $description : 'Parte confirmou o serviço presencial concluído.';
+        } elseif ($action === 'confirmar_servico' || $action === 'confirmar_quitacao') {
+            $isCreator = (int)$acordo['criador_id'] === $usuarioId;
+            $column = $action === 'confirmar_servico'
+                ? ($isCreator ? 'confirmou_servico_criador_em' : 'confirmou_servico_freelancer_em')
+                : ($isCreator ? 'confirmou_quitacao_criador_em' : 'confirmou_quitacao_freelancer_em');
+            if ($action === 'confirmar_servico' &&
+                !in_array($acordo['status_servico'], ['em_andamento', 'aguardando_quitacao'], true)) {
+                $pdo->rollBack();
+                api_responder(409, ['erro' => 'O serviço precisa estar em andamento antes da confirmação de conclusão.']);
+            }
+            if ($action === 'confirmar_quitacao' &&
+                ($acordo['status_servico'] !== 'aguardando_quitacao' ||
+                    empty($acordo['confirmou_servico_criador_em']) ||
+                    empty($acordo['confirmou_servico_freelancer_em']))) {
+                $pdo->rollBack();
+                api_responder(409, ['erro' => 'Ambas as partes precisam confirmar o serviço concluído antes da quitação.']);
+            }
+            if (!empty($acordo[$column])) {
+                $pdo->commit();
+                api_responder(200, ['acordo' => carregar_acordo($pdo, $projetoId)]);
+            }
+            $confirmations = $acordo;
+            $confirmations[$column] = true;
+            $allConfirmed = !empty($confirmations['confirmou_servico_criador_em']) &&
+                !empty($confirmations['confirmou_servico_freelancer_em']) &&
+                !empty($confirmations['confirmou_quitacao_criador_em']) &&
+                !empty($confirmations['confirmou_quitacao_freelancer_em']);
+            $serviceStatus = $allConfirmed
+                ? 'quitado_concluido'
+                : ((isset($confirmations['confirmou_servico_criador_em']) && $confirmations['confirmou_servico_criador_em']) ||
+                    (isset($confirmations['confirmou_servico_freelancer_em']) && $confirmations['confirmou_servico_freelancer_em'])
+                    ? 'aguardando_quitacao'
+                    : ($acordo['status_servico'] === 'em_andamento' ? 'em_andamento' : 'em_negociacao'));
+            $update = $pdo->prepare(
+                "UPDATE ACORDO_PROJETO SET {$column} = COALESCE({$column}, CURRENT_TIMESTAMP),
+                    status_servico = :status_servico,
+                    status = CASE WHEN :status_final = 'quitado_concluido' THEN 'CONCLUIDO' ELSE status END,
+                    quitado_concluido_em = CASE WHEN :data_final = 'quitado_concluido'
+                        THEN COALESCE(quitado_concluido_em, CURRENT_TIMESTAMP) ELSE quitado_concluido_em END
+                 WHERE projeto_id = :projeto"
+            );
+            $update->execute([
+                ':status_servico' => $serviceStatus,
+                ':status_final' => $serviceStatus,
+                ':data_final' => $serviceStatus,
+                ':projeto' => $projetoId,
+            ]);
+            $role = $isCreator ? 'Contratante' : 'Freelancer';
+            $historyDescription = $action === 'confirmar_servico'
+                ? $role . ' confirmou o serviço concluído.'
+                : $role . ' confirmou o acerto / sem pendências.';
         } else {
             $pdo->rollBack();
             api_responder(400, ['erro' => 'Ação de etapa inválida.']);
@@ -256,7 +326,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($acordoAtualizado) {
             registrar_historico_acordo($pdo, $acordoAtualizado, $usuarioId, strtoupper($action), $historyDescription);
         }
-        if ($action === 'confirmar_entrega' || ($action === 'confirmar_execucao' && $status === 'CONCLUIDO')) {
+        if (($acordoAtualizado['status_servico'] ?? '') === 'quitado_concluido') {
             $project = $pdo->prepare('SELECT dados_json FROM PLATAFORMA_PROJETO WHERE id = :id FOR UPDATE');
             $project->execute([':id' => $projetoId]);
             $row = $project->fetch();

@@ -148,3 +148,28 @@ CREATE TABLE IF NOT EXISTS ACORDO_HISTORICO (
         REFERENCES ACORDO_PROPOSTA (id_proposta) ON DELETE SET NULL,
     INDEX idx_acordo_historico_projeto (projeto_id, id_historico)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+ALTER TABLE ACORDO_PROJETO
+    ADD COLUMN status_servico ENUM(
+        'em_negociacao',
+        'em_andamento',
+        'aguardando_quitacao',
+        'quitado_concluido'
+    ) NOT NULL DEFAULT 'em_negociacao' AFTER confirmado_execucao_freelancer_em,
+    ADD COLUMN confirmou_servico_criador_em DATETIME NULL,
+    ADD COLUMN confirmou_servico_freelancer_em DATETIME NULL,
+    ADD COLUMN confirmou_quitacao_criador_em DATETIME NULL,
+    ADD COLUMN confirmou_quitacao_freelancer_em DATETIME NULL,
+    ADD COLUMN quitado_concluido_em DATETIME NULL;
+
+UPDATE ACORDO_PROJETO
+SET status_servico = CASE
+    WHEN status IN ('CONCLUIDO', 'ENTREGA_REGISTRADA') THEN 'aguardando_quitacao'
+    WHEN status = 'EM_EXECUCAO' THEN 'em_andamento'
+    ELSE 'em_negociacao'
+END
+WHERE status_servico = 'em_negociacao'
+  AND status IN ('CONCLUIDO', 'ENTREGA_REGISTRADA', 'EM_EXECUCAO');
+
+ALTER TABLE ACORDO_HISTORICO
+    ADD COLUMN status_servico VARCHAR(32) NULL AFTER status;

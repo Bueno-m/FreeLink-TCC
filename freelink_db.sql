@@ -209,6 +209,14 @@ CREATE TABLE IF NOT EXISTS ACORDO_PROJETO (
     confirmado_freelancer_em TIMESTAMPTZ,
     confirmado_execucao_criador_em TIMESTAMPTZ,
     confirmado_execucao_freelancer_em TIMESTAMPTZ,
+    status_servico VARCHAR(32) NOT NULL DEFAULT 'em_negociacao'
+        CONSTRAINT chk_acordo_status_servico
+        CHECK (status_servico IN ('em_negociacao', 'em_andamento', 'aguardando_quitacao', 'quitado_concluido')),
+    confirmou_servico_criador_em TIMESTAMPTZ,
+    confirmou_servico_freelancer_em TIMESTAMPTZ,
+    confirmou_quitacao_criador_em TIMESTAMPTZ,
+    confirmou_quitacao_freelancer_em TIMESTAMPTZ,
+    quitado_concluido_em TIMESTAMPTZ,
     status VARCHAR(32) NOT NULL DEFAULT 'AGUARDANDO_CONFIRMACOES'
         CHECK (status IN ('AGUARDANDO_CONFIRMACOES', 'ATIVO', 'EM_EXECUCAO', 'ENTREGA_REGISTRADA', 'CONCLUIDO')),
     criado_em TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -260,6 +268,7 @@ CREATE TABLE IF NOT EXISTS ACORDO_HISTORICO (
     prazo VARCHAR(160),
     modalidade VARCHAR(12),
     status VARCHAR(32),
+    status_servico VARCHAR(32),
     criado_em TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
