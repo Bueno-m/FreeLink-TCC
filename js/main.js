@@ -3660,6 +3660,9 @@ async function buscarMensagensChatServidor(chatId) {
     if (!res.ok) return;
     const data = await res.json();
     const msgs = Array.isArray(data.mensagens) ? data.mensagens : [];
+    if (window.chatAtivo && window.chatAtivo.chatId === chatId && window.chatAtivo.projetoId) {
+      void carregarPropostasChatServidor(chatId);
+    }
 
     const ultimoIdNovo = msgs.length ? msgs[msgs.length - 1].id : null;
     if (ultimoIdNovo && window.chatAtivo && window.chatAtivo.chatId === chatId) {
@@ -3680,13 +3683,57 @@ async function buscarMensagensChatServidor(chatId) {
 }
 
 function garantirCartaoAcordoChat(chatBox) {
-  let card = chatBox.querySelector('#chatAgreementCard');
+  const messages = chatBox.querySelector('#chatMessagesContainer');
+  let toolbar = chatBox.querySelector('#chatNegotiationToolbar');
+  if (!toolbar) {
+    toolbar = document.createElement('section');
+    toolbar.id = 'chatNegotiationToolbar';
+    toolbar.className = 'chat-negotiation-toolbar';
+    toolbar.hidden = true;
+    toolbar.innerHTML = `
+      <span id="chatNegotiationSummary" class="chat-negotiation-summary">Carregando acordo...</span>
+      <div class="chat-negotiation-actions">
+        <button type="button" data-chat-panel="agreement">Ver / Editar Acordo</button>
+        <button type="button" data-chat-panel="proposal">Enviar Proposta</button>
+        <button type="button" data-chat-panel="history">Histórico</button>
+      </div>`;
+    if (messages) chatBox.insertBefore(toolbar, messages);
+  }
+  let panel = chatBox.querySelector('#chatNegotiationPanel');
+  if (!panel) {
+    panel = document.createElement('section');
+    panel.id = 'chatNegotiationPanel';
+    panel.className = 'chat-negotiation-panel';
+    panel.hidden = true;
+    panel.innerHTML = `
+      <header class="chat-negotiation-panel-header">
+        <strong id="chatNegotiationPanelTitle">Negociação</strong>
+        <button type="button" id="chatNegotiationClose" class="chat-negotiation-close" aria-label="Fechar painel">Fechar</button>
+      </header>
+      <div id="chatNegotiationPanelContent" class="chat-negotiation-panel-content"></div>`;
+    if (messages) chatBox.insertBefore(panel, messages);
+  }
+  if (!toolbar.dataset.bound) {
+    toolbar.addEventListener('click', event => {
+      const button = event.target.closest('[data-chat-panel]');
+      if (button) {
+        if (button.dataset.chatPanel === 'proposal') window.chatAtivo.propostaRascunho = null;
+        abrirPainelNegociacaoChat(button.dataset.chatPanel);
+      }
+    });
+    toolbar.dataset.bound = 'true';
+  }
+  const closeButton = panel.querySelector('#chatNegotiationClose');
+  if (closeButton && !closeButton.dataset.bound) {
+    closeButton.addEventListener('click', () => fecharPainelNegociacaoChat());
+    closeButton.dataset.bound = 'true';
+  }
+  let card = panel.querySelector('#chatAgreementCard');
   if (!card) {
     card = document.createElement('section');
     card.id = 'chatAgreementCard';
-    card.className = 'chat-agreement-card';
-    const messages = chatBox.querySelector('#chatMessagesContainer');
-    if (messages) chatBox.insertBefore(card, messages);
+    card.className = 'chat-agreement-card chat-negotiation-view';
+    panel.querySelector('#chatNegotiationPanelContent').appendChild(card);
   }
   return card;
 }
@@ -3696,20 +3743,88 @@ function formatarValorAcordo(valor) {
   return Number.isFinite(numero) ? numero.toFixed(2) : '0.00';
 }
 
+function formatarMoedaAcordo(valor) {
+  const numero = Number(valor || 0);
+  return Number.isFinite(numero) ? numero.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '0,00';
+}
+
+function formatarDataHistoricoAcordo(valor) {
+  const data = new Date(valor);
+  return Number.isNaN(data.getTime()) ? '' : data.toLocaleString('pt-BR');
+}
+
+function fecharPainelNegociacaoChat() {
+  const panel = document.getElementById('chatNegotiationPanel');
+  const toolbar = document.getElementById('chatNegotiationToolbar');
+  if (panel) panel.hidden = true;
+  if (toolbar) toolbar.querySelectorAll('[data-chat-panel]').forEach(button => button.setAttribute('aria-pressed', 'false'));
+  if (window.chatAtivo) window.chatAtivo.painelNegociacao = null;
+}
+
+function abrirPainelNegociacaoChat(view) {
+  if (!window.chatAtivo || !window.chatAtivo.projetoId) return;
+  const box = document.getElementById('freelink-chat-box');
+  const card = box ? garantirCartaoAcordoChat(box) : null;
+  const panel = document.getElementById('chatNegotiationPanel');
+  const toolbar = document.getElementById('chatNegotiationToolbar');
+  const content = panel && panel.querySelector('#chatNegotiationPanelContent');
+  const title = panel && panel.querySelector('#chatNegotiationPanelTitle');
+  if (!card || !panel || !content) return;
+  if (window.chatAtivo.painelNegociacao === view && !panel.hidden) {
+    fecharPainelNegociacaoChat();
+    return;
+  }
+  window.chatAtivo.painelNegociacao = view;
+  panel.hidden = false;
+  toolbar.querySelectorAll('[data-chat-panel]').forEach(button => {
+    button.setAttribute('aria-pressed', String(button.dataset.chatPanel === view));
+  });
+  title.textContent = view === 'agreement' ? 'Ver / Editar Acordo'
+    : view === 'proposal' ? 'Enviar Proposta / Contraproposta' : 'Histórico de Acordos';
+  renderizarPainelNegociacaoChat();
+  if (view !== 'proposal') void carregarAcordoChat(window.chatAtivo.projetoId);
+  void carregarPropostasChatServidor(window.chatAtivo.chatId);
+}
+
+function atualizarResumoAcordoChat() {
+  const summary = document.getElementById('chatNegotiationSummary');
+  const toolbar = document.getElementById('chatNegotiationToolbar');
+  const chatAtivo = window.chatAtivo;
+  if (!summary || !toolbar || !chatAtivo) return;
+  toolbar.hidden = !chatAtivo.projetoId;
+  const agreement = chatAtivo.acordoData;
+  if (!agreement) {
+    summary.textContent = chatAtivo.propostas && chatAtivo.propostas.length
+      ? 'Sem acordo confirmado • envie ou responda a uma proposta'
+      : 'Sem acordo registrado • envie a primeira proposta';
+    return;
+  }
+  const statusLabels = {
+    AGUARDANDO_CONFIRMACOES: 'Aguardando confirmação',
+    ATIVO: 'Acordo confirmado',
+    EM_EXECUCAO: 'Em execução',
+    ENTREGA_REGISTRADA: 'Entrega registrada',
+    CONCLUIDO: 'Concluído'
+  };
+  const modalidade = agreement.modalidade === 'presencial' ? 'Presencial' : 'Digital';
+  summary.textContent = `R$ ${formatarMoedaAcordo(agreement.valor_acordado)} • ${agreement.prazo} • ${modalidade} • ${statusLabels[agreement.status] || agreement.status}`;
+}
+
 async function carregarAcordoChat(projetoId) {
   const chatBox = document.getElementById('freelink-chat-box');
   const card = chatBox ? garantirCartaoAcordoChat(chatBox) : null;
   if (!card) return;
   if (!projetoId) {
-    card.hidden = true;
+    document.getElementById('chatNegotiationToolbar').hidden = true;
+    fecharPainelNegociacaoChat();
     card.replaceChildren();
     return;
   }
-  card.hidden = false;
-  card.innerHTML = '<p>Carregando resumo do acordo...</p>';
+  atualizarResumoAcordoChat();
   const token = localStorage.getItem('freelink_token');
   if (!token) {
-    card.textContent = 'Entre novamente para consultar o acordo.';
+    window.chatAtivo.acordoData = null;
+    card.innerHTML = '<p>Entre novamente para consultar o acordo.</p>';
     return;
   }
   try {
@@ -3718,14 +3833,35 @@ async function carregarAcordoChat(projetoId) {
     });
     const data = await response.json();
     if (!response.ok) {
-      card.textContent = response.status === 404
-        ? 'O resumo do acordo ficará disponível quando uma proposta for aceita.'
-        : (data.erro || 'Não foi possível carregar o acordo.');
+      if (!window.chatAtivo || String(window.chatAtivo.projetoId) !== String(projetoId)) return;
+      window.chatAtivo.acordoData = null;
+      window.chatAtivo.historicoAcordo = [];
+      card.innerHTML = `<p>${escapeHtml(response.status === 404
+        ? 'Ainda não há um acordo confirmado. Envie uma proposta para iniciar a negociação.'
+        : (data.erro || 'Não foi possível carregar o acordo.'))}</p>`;
+      atualizarResumoAcordoChat();
+      if (window.chatAtivo.painelNegociacao === 'agreement') renderizarPainelNegociacaoChat();
+      if (window.chatAtivo.painelNegociacao === 'history') renderizarPainelNegociacaoChat();
       return;
     }
     if (!window.chatAtivo || String(window.chatAtivo.projetoId) !== String(projetoId)) return;
+    window.chatAtivo.acordoData = data.acordo;
+    window.chatAtivo.etapasAcordo = data.etapas || [];
+    window.chatAtivo.historicoAcordo = data.historico || [];
+    atualizarResumoAcordoChat();
+    if (window.chatAtivo.painelNegociacao) renderizarPainelNegociacaoChat();
+  } catch (erro) {
+    console.error('Erro ao carregar resumo do acordo:', erro);
+    card.innerHTML = '<p>Erro de conexão ao carregar o resumo do acordo.</p>';
+  }
+}
 
-    const acordo = data.acordo;
+function renderizarPainelAcordoChat(card, acordo) {
+  if (!acordo) {
+    card.innerHTML = '<p>Ainda não há um acordo. Use <strong>Enviar Proposta</strong> para registrar os termos iniciais no chat.</p>';
+    return;
+  }
+  const projetoId = window.chatAtivo.projetoId;
     const usuario = getCurrentUser() || {};
     const meuId = Number(usuario.dbId || String(usuario.id || '').replace(/^db_/, ''));
     const souCriador = meuId === Number(acordo.criador_id);
@@ -3750,7 +3886,7 @@ async function carregarAcordoChat(projetoId) {
             ? '<button type="button" class="btn-accept-proposal" data-acordo-acao="confirmar_execucao">Confirmar execução no local</button>'
             : '';
 
-    card.innerHTML = `
+  card.innerHTML = `
       <div class="chat-agreement-heading">
         <strong><i class="fa-solid fa-handshake"></i> Resumo do Acordo</strong>
         <span>${escapeHtml(String(acordo.status).replace(/_/g, ' '))}</span>
@@ -3767,31 +3903,192 @@ async function carregarAcordoChat(projetoId) {
         ${acordo.status === 'AGUARDANDO_CONFIRMACOES' && !confirmadoPorMim ? '<button type="button" class="btn-accept-proposal" data-acordo-acao="confirmar">Confirmar este acordo</button>' : ''}
         ${acoesEtapa}
         <p class="chat-agreement-payment-note">O pagamento é combinado e realizado diretamente entre as partes. O FreeLink não custodia valores.</p>
-      </form>
-      <details class="chat-agreement-history"><summary>Histórico de etapas (${(data.etapas || []).length})</summary><ol>${etapasHtml || '<li>Nenhuma etapa registrada.</li>'}</ol></details>`;
+      </form>`;
 
-    const agreementForm = card.querySelector('#chatAgreementForm');
-    agreementForm.addEventListener('submit', async event => {
-      event.preventDefault();
-      await enviarAcaoAcordoChat(projetoId, 'editar', {
-        escopo: agreementForm.elements.escopo.value,
-        valor: agreementForm.elements.valor.value,
-        prazo: agreementForm.elements.prazo.value,
-        modalidade: agreementForm.elements.modalidade.value
-      });
+  const agreementForm = card.querySelector('#chatAgreementForm');
+  agreementForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    await enviarAcaoAcordoChat(projetoId, 'editar', {
+      escopo: agreementForm.elements.escopo.value,
+      valor: agreementForm.elements.valor.value,
+      prazo: agreementForm.elements.prazo.value,
+      modalidade: agreementForm.elements.modalidade.value
     });
-    card.querySelectorAll('[data-acordo-acao]').forEach(button => {
-      button.addEventListener('click', async () => {
-        const acao = button.dataset.acordoAcao;
-        const payload = acao === 'registrar_entrega'
-          ? { acao, descricao: card.querySelector('#acordo-entrega-nota').value.trim() }
-          : { acao };
-        await enviarAcaoAcordoChat(projetoId, acao, payload);
-      });
+  });
+  card.querySelectorAll('[data-acordo-acao]').forEach(button => {
+    button.addEventListener('click', async () => {
+      const acao = button.dataset.acordoAcao;
+      const payload = acao === 'registrar_entrega'
+        ? { acao, descricao: card.querySelector('#acordo-entrega-nota').value.trim() }
+        : { acao };
+      await enviarAcaoAcordoChat(projetoId, acao, payload);
     });
+  });
+}
+
+function renderizarFormularioProposta(prefill = {}) {
+  const content = document.getElementById('chatNegotiationPanelContent');
+  if (!content || !window.chatAtivo) return;
+  const agreement = window.chatAtivo.acordoData || {};
+  const valor = prefill.valor ?? agreement.valor_acordado ?? '';
+  const modalidade = prefill.modalidade || agreement.modalidade || 'digital';
+  content.innerHTML = `
+    <section class="chat-negotiation-view">
+      <form id="chatProposalForm" class="chat-agreement-form">
+        <p>Proponha ou ajuste os termos. A outra parte poderá aceitar ou enviar uma contraproposta.</p>
+        <label>Escopo<textarea name="escopo" required maxlength="10000" placeholder="Descreva o que será realizado">${escapeHtml(prefill.escopo || agreement.escopo || '')}</textarea></label>
+        <div class="chat-agreement-fields">
+          <label>Valor (R$)<input name="valor" type="number" min="0.01" step="0.01" required value="${escapeHtml(String(valor))}"></label>
+          <label>Prazo/data<input name="prazo" maxlength="160" required placeholder="Ex.: 18 dias ou 20/12/2026" value="${escapeHtml(prefill.prazo || agreement.prazo || '')}"></label>
+          <label>Modalidade<select name="modalidade"><option value="digital" ${modalidade === 'digital' ? 'selected' : ''}>Digital</option><option value="presencial" ${modalidade === 'presencial' ? 'selected' : ''}>Presencial</option></select></label>
+        </div>
+        <button type="submit" class="btn-accept-proposal">Enviar proposta</button>
+      </form>
+    </section>`;
+  const form = content.querySelector('#chatProposalForm');
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const button = form.querySelector('[type="submit"]');
+    button.disabled = true;
+    await enviarPropostaChat({
+      escopo: form.elements.escopo.value.trim(),
+      valor: form.elements.valor.value,
+      prazo: form.elements.prazo.value.trim(),
+      modalidade: form.elements.modalidade.value
+    });
+    button.disabled = false;
+  });
+}
+
+function renderizarHistoricoAcordoChat() {
+  const content = document.getElementById('chatNegotiationPanelContent');
+  if (!content || !window.chatAtivo) return;
+  const history = window.chatAtivo.historicoAcordo && window.chatAtivo.historicoAcordo.length
+    ? window.chatAtivo.historicoAcordo
+    : (window.chatAtivo.historicoPropostas && window.chatAtivo.historicoPropostas.length
+      ? window.chatAtivo.historicoPropostas
+      : (window.chatAtivo.etapasAcordo || []).map(etapa => ({
+        evento: etapa.etapa,
+        descricao: etapa.descricao,
+        criado_em: etapa.criado_em,
+        usuario_nome: etapa.usuario_nome
+      })));
+  if (!history.length) {
+    content.innerHTML = '<div class="chat-history-list"><p>Ainda não há alterações registradas.</p></div>';
+    return;
+  }
+  content.innerHTML = `<div class="chat-history-list">${history.map(item => {
+    const value = item.valor == null ? '' : ` · R$ ${formatarMoedaAcordo(item.valor)}`;
+    const term = item.prazo ? ` · ${escapeHtml(item.prazo)}` : '';
+    const mode = item.modalidade ? ` · ${item.modalidade === 'presencial' ? 'Presencial' : 'Digital'}` : '';
+    const status = item.status ? ` · ${escapeHtml(String(item.status).replace(/_/g, ' '))}` : '';
+    return `<article class="chat-history-item">
+      <h4>${escapeHtml(String(item.evento || item.etapa || 'Atualização').replace(/_/g, ' '))}</h4>
+      <p>${escapeHtml(item.descricao || '')}</p>
+      <small>${escapeHtml(item.usuario_nome || item.remetente_nome || 'FreeLink')} · ${escapeHtml(formatarDataHistoricoAcordo(item.criado_em))}${value}${term}${mode}${status}</small>
+    </article>`;
+  }).join('')}</div>`;
+}
+
+function renderizarPainelNegociacaoChat() {
+  if (!window.chatAtivo) return;
+  const content = document.getElementById('chatNegotiationPanelContent');
+  if (!content) return;
+  const view = window.chatAtivo.painelNegociacao;
+  if (view === 'agreement') {
+    const card = garantirCartaoAcordoChat(document.getElementById('freelink-chat-box'));
+    renderizarPainelAcordoChat(card, window.chatAtivo.acordoData);
+  } else if (view === 'proposal') {
+    renderizarFormularioProposta(window.chatAtivo.propostaRascunho || {});
+  } else if (view === 'history') {
+    renderizarHistoricoAcordoChat();
+  }
+}
+
+async function carregarPropostasChatServidor(chatId) {
+  const chatAtivo = window.chatAtivo;
+  if (!chatAtivo || !chatAtivo.projetoId || chatAtivo.chatId !== chatId) return;
+  const token = localStorage.getItem('freelink_token');
+  if (!token) return;
+  try {
+    const response = await fetch(`/api/chats/${encodeURIComponent(chatId)}/propostas`, {
+      headers: { Authorization: 'Bearer ' + token }
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.erro || 'Não foi possível carregar as propostas.');
+    if (!window.chatAtivo || window.chatAtivo.chatId !== chatId) return;
+    const propostas = Array.isArray(data.propostas) ? data.propostas : [];
+    const mudou = JSON.stringify(window.chatAtivo.propostas || []) !== JSON.stringify(propostas);
+    window.chatAtivo.propostas = propostas;
+    window.chatAtivo.historicoPropostas = Array.isArray(data.historico) ? data.historico : [];
+    atualizarResumoAcordoChat();
+    const chats = obterChats();
+    const chat = chats[chatId];
+    if (mudou && chat) renderizarMensagensChat(chat);
+    if (mudou && window.chatAtivo.painelNegociacao === 'history') renderizarPainelNegociacaoChat();
   } catch (erro) {
-    console.error('Erro ao carregar resumo do acordo:', erro);
-    card.textContent = 'Erro de conexão ao carregar o resumo do acordo.';
+    console.error('Erro ao carregar propostas do chat:', erro);
+  }
+}
+
+async function enviarPropostaChat(proposta) {
+  const chatAtivo = window.chatAtivo;
+  const token = localStorage.getItem('freelink_token');
+  if (!chatAtivo || !token) {
+    showToast('Sua sessão expirou. Entre novamente.', 'error');
+    return;
+  }
+  try {
+    const response = await fetch(`/api/chats/${encodeURIComponent(chatAtivo.chatId)}/propostas`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      body: JSON.stringify(proposta)
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      showToast(data.erro || 'Não foi possível enviar a proposta.', 'error');
+      return;
+    }
+    showToast(data.mensagem || 'Proposta enviada.', 'success');
+    chatAtivo.propostaRascunho = null;
+    fecharPainelNegociacaoChat();
+    await carregarPropostasChatServidor(chatAtivo.chatId);
+    await carregarAcordoChat(chatAtivo.projetoId);
+  } catch (erro) {
+    console.error('Erro ao enviar proposta:', erro);
+    showToast('Falha de conexão ao enviar a proposta.', 'error');
+  }
+}
+
+async function responderPropostaChat(propostaId, acao) {
+  const chatAtivo = window.chatAtivo;
+  if (!chatAtivo) return;
+  const proposta = (chatAtivo.propostas || []).find(item => String(item.id_proposta) === String(propostaId));
+  if (!proposta) return;
+  if (acao === 'contraproposta') {
+    chatAtivo.propostaRascunho = proposta;
+    abrirPainelNegociacaoChat('proposal');
+    return;
+  }
+  const token = localStorage.getItem('freelink_token');
+  try {
+    const response = await fetch(`/api/chats/${encodeURIComponent(chatAtivo.chatId)}/propostas/${encodeURIComponent(propostaId)}/aceitar`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token }
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      showToast(data.erro || 'Não foi possível aceitar a proposta.', 'error');
+      return;
+    }
+    showToast(data.mensagem || 'Proposta aceita.', 'success');
+    await sincronizarProjetosComServidor();
+    await carregarPropostasChatServidor(chatAtivo.chatId);
+    await carregarAcordoChat(chatAtivo.projetoId);
+    abrirPainelNegociacaoChat('agreement');
+  } catch (erro) {
+    console.error('Erro ao aceitar proposta:', erro);
+    showToast('Falha de conexão ao aceitar a proposta.', 'error');
   }
 }
 
@@ -3852,9 +4149,18 @@ async function abrirSalaChat({ chatId, titulo, outroNome, outroEmail, projetoId,
     outroEmail: outroEmail || (isSalaBot ? 'bot@freelink.com' : ''),
     outroNome: outroNome || (isSalaBot ? 'Assistente FreeLink' : 'Contato'),
     respostaParaId: null,
-    editarMensagemId: null
+    editarMensagemId: null,
+    propostas: [],
+    acordoData: null,
+    painelNegociacao: null,
+    propostaRascunho: null
   };
+  const negotiationToolbar = document.getElementById('chatNegotiationToolbar');
+  if (negotiationToolbar) negotiationToolbar.hidden = !projetoId;
+  const negotiationPanel = document.getElementById('chatNegotiationPanel');
+  if (negotiationPanel) negotiationPanel.hidden = true;
   void carregarAcordoChat(projetoId);
+  if (projetoId) void carregarPropostasChatServidor(chatId);
   window.cancelarAcaoMensagemChat();
   const campoMensagem = document.getElementById('chatInputMessage');
   if (campoMensagem) campoMensagem.value = '';
@@ -3943,6 +4249,10 @@ async function abrirSalaChat({ chatId, titulo, outroNome, outroEmail, projetoId,
       } catch (e) {}
     })();
     await ultimaPromessaAbrirSala;
+    if (projetoId && window.chatAtivo && window.chatAtivo.chatId === chatId) {
+      await carregarPropostasChatServidor(chatId);
+      await carregarAcordoChat(projetoId);
+    }
     iniciarPollingChat(chatId);
   }
 }
@@ -4288,6 +4598,14 @@ function renderizarMensagensChat(chat) {
   const isSalaBot = window.chatAtivo && String(window.chatAtivo.chatId || '').startsWith('bot_');
 
   const msgs = Array.isArray(chat.mensagens) ? chat.mensagens : [];
+  const propostas = window.chatAtivo && window.chatAtivo.chatId === chat.id
+    ? (window.chatAtivo.propostas || []).map(proposta => ({ ...proposta, tipo: 'proposta' }))
+    : [];
+  const timeline = [...msgs, ...propostas].sort((a, b) => {
+    const dataA = new Date(a.criadoEm || a.criado_em || 0).getTime() || 0;
+    const dataB = new Date(b.criadoEm || b.criado_em || 0).getTime() || 0;
+    return dataA - dataB;
+  });
 
   const montarAcoesMensagem = (mensagem, podeAlterar) => {
     if (mensagem.id == null) return '';
@@ -4324,7 +4642,27 @@ function renderizarMensagensChat(chat) {
     `;
   };
 
-  container.innerHTML = msgs.map(m => {
+  container.innerHTML = timeline.map(m => {
+    if (m.tipo === 'proposta') {
+      const minhaId = Number(usuarioLogado && (usuarioLogado.dbId || String(usuarioLogado.id || '').replace(/^(db_|google_)/i, '')));
+      const souDestinatario = minhaId === Number(m.destinatario_id);
+      const pendente = m.status === 'PENDENTE';
+      const modality = m.modalidade === 'presencial' ? 'Presencial' : 'Digital';
+      const actionButtons = pendente && souDestinatario
+        ? `<div class="chat-proposal-card-actions">
+             <button type="button" class="btn-accept-proposal" data-chat-proposal-action="accept" data-proposal-id="${escapeHtml(String(m.id_proposta))}">Aceitar Proposta</button>
+             <button type="button" class="btn-view-profile" data-chat-proposal-action="counter" data-proposal-id="${escapeHtml(String(m.id_proposta))}">Fazer Contraproposta</button>
+           </div>`
+        : `<p><strong>${escapeHtml(pendente ? 'Aguardando resposta' : String(m.status).replace(/_/g, ' '))}</strong></p>`;
+      return `<article class="chat-proposal-card">
+        <h4><i class="fa-solid fa-file-signature"></i> Proposta de ${escapeHtml(m.remetente_nome || 'Participante')}</h4>
+        <p><strong>Escopo:</strong> ${escapeHtml(m.escopo)}</p>
+        <p><strong>Valor:</strong> R$ ${formatarMoedaAcordo(m.valor)} · <strong>Prazo:</strong> ${escapeHtml(m.prazo)}</p>
+        <p><strong>Modalidade:</strong> ${modality}</p>
+        ${actionButtons}
+        <small>${escapeHtml(formatarDataHistoricoAcordo(m.criado_em))}</small>
+      </article>`;
+    }
     if (m.remetenteId === 'sistema') {
       return `
         <div class="chat-bubble chat-bubble-system">
@@ -4379,6 +4717,13 @@ function renderizarMensagensChat(chat) {
       const mensagem = msgs.find(item => String(item.id) === button.getAttribute('data-message-id'));
       if (mensagem) executarAcaoMensagemChat(button.getAttribute('data-chat-message-action'), mensagem);
     });
+  });
+
+  container.querySelectorAll('[data-chat-proposal-action]').forEach(button => {
+    button.addEventListener('click', () => responderPropostaChat(
+      button.dataset.proposalId,
+      button.dataset.chatProposalAction === 'counter' ? 'contraproposta' : 'aceitar'
+    ));
   });
 
   container.querySelectorAll('.chat-message-menu').forEach(menu => {
@@ -5103,6 +5448,23 @@ function garantirElementoChat() {
         <span><i class="fa-solid fa-briefcase"></i> Projeto: <strong id="chatHeaderProjectTitle">-</strong></span>
         <span style="color: var(--primary-color); font-weight: 700;"><i class="fa-solid fa-shield-halved"></i> Chat Seguro</span>
       </div>
+
+      <section id="chatNegotiationToolbar" class="chat-negotiation-toolbar" hidden>
+        <span id="chatNegotiationSummary" class="chat-negotiation-summary">Carregando acordo...</span>
+        <div class="chat-negotiation-actions">
+          <button type="button" data-chat-panel="agreement">Ver / Editar Acordo</button>
+          <button type="button" data-chat-panel="proposal">Enviar Proposta</button>
+          <button type="button" data-chat-panel="history">Histórico</button>
+        </div>
+      </section>
+
+      <section id="chatNegotiationPanel" class="chat-negotiation-panel" hidden aria-live="polite">
+        <header class="chat-negotiation-panel-header">
+          <strong id="chatNegotiationPanelTitle">Negociação</strong>
+          <button type="button" id="chatNegotiationClose" class="chat-negotiation-close" aria-label="Fechar painel">Fechar</button>
+        </header>
+        <div id="chatNegotiationPanelContent" class="chat-negotiation-panel-content"></div>
+      </section>
 
       <div class="chat-messages-container" id="chatMessagesContainer"></div>
 

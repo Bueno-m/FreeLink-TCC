@@ -14,6 +14,9 @@ Este diretório contém uma implementação PHP para instalações MySQL do flux
 | Criar conta (CPF ou CNPJ) | `cadastro.php` | POST |
 | Entrar com senha (`password_verify`) | `login.php` | POST |
 | Publicar projeto autenticado | `projetos.php` | POST |
-| Consultar, editar e confirmar acordo/etapas | `acordos.php?projeto_id={id}` | GET, PUT, POST |
+| Consultar, editar, confirmar acordo/etapas e listar versões | `acordos.php?projeto_id={id}` | GET, PUT, POST |
+| Listar propostas e histórico do chat; enviar proposta/contraproposta; aceitar proposta | `propostas_chat.php?chat_id={id}` | GET, POST |
 
 O cadastro recebe `nome`, `email`, `senha`, `tipo` (`freelancer` ou `contratante`), `telefone`, `cidade`, e `cpf` ou `cnpj`. As consultas SQL usam parâmetros PDO; senha é persistida com `password_hash`.
+
+Propostas do chat recebem `escopo`, `valor`, `prazo` e `modalidade` (`digital` ou `presencial`). Para aceitar, envie `{"acao":"aceitar","proposta_id":123}` ao endpoint de propostas. Novas propostas substituem a proposta pendente anterior e ficam disponíveis para aceite somente pelo destinatário. A migração MySQL cria `ACORDO_PROPOSTA` e `ACORDO_HISTORICO`; o endpoint de acordo retorna também as versões, autor e data/hora.

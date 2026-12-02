@@ -199,6 +199,46 @@ CREATE TABLE IF NOT EXISTS ACORDO_ETAPA (
 
 CREATE INDEX IF NOT EXISTS idx_acordo_etapa_projeto ON ACORDO_ETAPA (projeto_id, id_etapa);
 
+CREATE TABLE IF NOT EXISTS ACORDO_PROPOSTA (
+    id_proposta SERIAL PRIMARY KEY,
+    projeto_id VARCHAR(80) NOT NULL REFERENCES PLATAFORMA_PROJETO(id) ON DELETE CASCADE,
+    chat_id VARCHAR(120) NOT NULL,
+    remetente_id INT NOT NULL REFERENCES USUARIO(id_usuario),
+    destinatario_id INT NOT NULL REFERENCES USUARIO(id_usuario),
+    escopo TEXT NOT NULL,
+    valor NUMERIC(12,2) NOT NULL CHECK (valor > 0),
+    prazo VARCHAR(160) NOT NULL,
+    modalidade VARCHAR(12) NOT NULL CHECK (modalidade IN ('digital', 'presencial')),
+    status VARCHAR(16) NOT NULL DEFAULT 'PENDENTE'
+        CHECK (status IN ('PENDENTE', 'ACEITA', 'SUBSTITUIDA')),
+    criado_em TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    atualizado_em TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CHECK (remetente_id <> destinatario_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_acordo_proposta_chat
+    ON ACORDO_PROPOSTA (chat_id, id_proposta);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_acordo_proposta_pendente_chat
+    ON ACORDO_PROPOSTA (chat_id) WHERE status = 'PENDENTE';
+
+CREATE TABLE IF NOT EXISTS ACORDO_HISTORICO (
+    id_historico SERIAL PRIMARY KEY,
+    projeto_id VARCHAR(80) NOT NULL REFERENCES PLATAFORMA_PROJETO(id) ON DELETE CASCADE,
+    usuario_id INT REFERENCES USUARIO(id_usuario) ON DELETE SET NULL,
+    proposta_id INT REFERENCES ACORDO_PROPOSTA(id_proposta) ON DELETE SET NULL,
+    evento VARCHAR(40) NOT NULL,
+    descricao TEXT,
+    escopo TEXT,
+    valor NUMERIC(12,2),
+    prazo VARCHAR(160),
+    modalidade VARCHAR(12),
+    status VARCHAR(32),
+    criado_em TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_acordo_historico_projeto
+    ON ACORDO_HISTORICO (projeto_id, id_historico);
+
 -- ====================================================================
 -- CARTEIRA DIGITAL, TAXA 20%, CUSTODIA (REGRA 7 DIAS), DADOS BANCARIOS,
 -- SUPORTE COM PROVAS E AVALIACOES PUBLICAS

@@ -102,6 +102,33 @@ function normalizarIdNum(valor) {
     return /^\d+$/.test(num) ? Number(num) : null;
 }
 
+async function registrarHistoricoAcordo(client, {
+    projetoId,
+    usuarioId,
+    evento,
+    descricao,
+    snapshot = {},
+    propostaId = null
+}) {
+    await client.query(
+        `INSERT INTO ACORDO_HISTORICO
+         (projeto_id, usuario_id, proposta_id, evento, descricao, escopo, valor, prazo, modalidade, status)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        [
+            projetoId,
+            usuarioId || null,
+            propostaId,
+            evento,
+            descricao || null,
+            snapshot.escopo ?? null,
+            snapshot.valor_acordado ?? snapshot.valor ?? null,
+            snapshot.prazo ?? null,
+            snapshot.modalidade ?? null,
+            snapshot.status ?? null
+        ]
+    );
+}
+
 function usuarioEhDonoProjeto(projeto, usuario) {
     if (!projeto || !usuario) return false;
     const idProj = normalizarIdNum(projeto.criadorId);
@@ -1765,6 +1792,14 @@ app.post('/api/projetos/:id/propostas/:propostaId/aceitar', autenticar, async (r
              VALUES ($1, $2, 'PROPOSTA_ACEITA', 'Proposta aceita; aguardando confirmação mútua do resumo do acordo.')`,
             [idProjeto, usuario.id_usuario]
         );
+        const { rows: acordoCriado } = await client.query('SELECT * FROM ACORDO_PROJETO WHERE projeto_id = $1', [idProjeto]);
+        await registrarHistoricoAcordo(client, {
+            projetoId: idProjeto,
+            usuarioId: usuario.id_usuario,
+            evento: 'PROPOSTA_ACEITA',
+            descricao: 'Proposta inicial aceita; aguardando confirmação mútua.',
+            snapshot: acordoCriado[0]
+        });
 
         await client.query(
             'UPDATE PLATAFORMA_PROJETO SET dados_json = $1, criador_id = COALESCE(criador_id, $2), atualizado_em = CURRENT_TIMESTAMP WHERE id = $3',
@@ -1777,6 +1812,279 @@ app.post('/api/projetos/:id/propostas/:propostaId/aceitar', autenticar, async (r
         await client.query('ROLLBACK').catch(() => {});
         console.error('Erro ao aceitar proposta:', erro.message);
         return res.status(500).json({ erro: 'Erro ao aceitar proposta.' });
+    } finally {
+        client.release();
+    }
+});
+
+app.get('/api/chats/:chatId/propostas', autenticar, async (req, res) => {
+    const chatId = String(req.params.chatId || '');
+    try {
+        await inicializacaoTabelasExtra;
+        if (!(await usuarioParticipaNaSala(chatId, req.idUsuario))) {
+            return res.status(403).json({ erro: 'Você não participa desta conversa.' });
+        }
+        const { rows: salas } = await db.query('SELECT * FROM CHAT_SALA WHERE id_sala = $1', [chatId]);
+        if (!salas.length || !salas[0].projeto_id) return res.status(404).json({ erro: 'Conversa de projeto não encontrada.' });
+        const { rows: propostas } = await db.query(
+            `SELECT p.*, remetente.nome AS remetente_nome, destinatario.nome AS destinatario_nome
+             FROM ACORDO_PROPOSTA p
+             JOIN USUARIO remetente ON remetente.id_usuario = p.remetente_id
+             JOIN USUARIO destinatario ON destinatario.id_usuario = p.destinatario_id
+             WHERE p.chat_id = $1 ORDER BY p.id_proposta`,
+            [chatId]
+        );
+        const { rows: historico } = await db.query(
+            `SELECT h.*, u.nome AS usuario_nome
+             FROM ACORDO_HISTORICO h LEFT JOIN USUARIO u ON u.id_usuario = h.usuario_id
+             WHERE h.projeto_id = $1 ORDER BY h.id_historico`,
+            [String(salas[0].projeto_id)]
+        );
+        return res.json({ propostas, historico });
+    } catch (erro) {
+        console.error('Erro ao carregar propostas do chat:', erro.message);
+        return res.status(500).json({ erro: 'Não foi possível carregar as propostas.' });
+    }
+});
+
+app.post('/api/chats/:chatId/propostas', autenticar, async (req, res) => {
+    const chatId = String(req.params.chatId || '');
+    const escopo = String((req.body || {}).escopo || '').trim();
+    const valor = lerValorProposta((req.body || {}).valor);
+    const prazo = String((req.body || {}).prazo || '').trim();
+    const modalidade = String((req.body || {}).modalidade || '').toLowerCase();
+    if (!escopo || escopo.length > 10000 || valor === null || valor <= 0 ||
+        !prazo || prazo.length > 160 || !['digital', 'presencial'].includes(modalidade)) {
+        return res.status(400).json({ erro: 'Informe escopo, valor positivo, prazo e modalidade digital ou presencial.' });
+    }
+
+    const client = await db.connect();
+    try {
+        await inicializacaoTabelasExtra;
+        await client.query('BEGIN');
+        const { rows: salas } = await client.query('SELECT * FROM CHAT_SALA WHERE id_sala = $1 FOR UPDATE', [chatId]);
+        if (!salas.length || !salas[0].projeto_id) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ erro: 'Conversa de projeto não encontrada.' });
+        }
+        const sala = salas[0];
+        if (!(await usuarioParticipaNaSala(chatId, req.idUsuario))) {
+            await client.query('ROLLBACK');
+            return res.status(403).json({ erro: 'Você não participa desta conversa.' });
+        }
+        const emails = [sala.participante1_email, sala.participante2_email].map(email => String(email || '').toLowerCase());
+        const { rows: usuarios } = await client.query(
+            `SELECT id_usuario, nome, email FROM USUARIO
+             WHERE LOWER(email) = LOWER($1) OR LOWER(email) = LOWER($2)`,
+            emails
+        );
+        const porEmail = new Map(usuarios.map(usuario => [String(usuario.email).toLowerCase(), usuario]));
+        const participantes = emails.map(email => porEmail.get(email)).filter(Boolean);
+        if (participantes.length !== 2 || !participantes.some(usuario => Number(usuario.id_usuario) === Number(req.idUsuario))) {
+            await client.query('ROLLBACK');
+            return res.status(403).json({ erro: 'Não foi possível validar os dois participantes do projeto.' });
+        }
+        const { rows: projetos } = await client.query(
+            'SELECT criador_id, dados_json FROM PLATAFORMA_PROJETO WHERE id = $1 FOR UPDATE',
+            [String(sala.projeto_id)]
+        );
+        if (!projetos.length) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ erro: 'Projeto não encontrado.' });
+        }
+        const projeto = lerPerfil(projetos[0].dados_json);
+        const donoId = normalizarIdNum(projetos[0].criador_id || projeto.criadorId);
+        const donoEmail = String(projeto.criadorEmail || '').trim().toLowerCase();
+        const criador = participantes.find(usuario =>
+            (donoId && Number(usuario.id_usuario) === donoId) ||
+            (donoEmail && String(usuario.email).toLowerCase() === donoEmail)
+        );
+        const freelancer = participantes.find(usuario => !criador || Number(usuario.id_usuario) !== Number(criador.id_usuario));
+        if (!criador || !freelancer) {
+            await client.query('ROLLBACK');
+            return res.status(403).json({ erro: 'A conversa não corresponde aos participantes do projeto.' });
+        }
+        const uid = Number(req.idUsuario);
+        const destinatario = participantes.find(usuario => Number(usuario.id_usuario) !== uid);
+        const { rows: acordos } = await client.query('SELECT status FROM ACORDO_PROJETO WHERE projeto_id = $1 FOR UPDATE', [String(sala.projeto_id)]);
+        if (acordos[0] && acordos[0].status === 'CONCLUIDO') {
+            await client.query('ROLLBACK');
+            return res.status(409).json({ erro: 'Um acordo concluído não pode receber novas propostas.' });
+        }
+        const { rows: substituidas } = await client.query(
+            `UPDATE ACORDO_PROPOSTA SET status = 'SUBSTITUIDA', atualizado_em = CURRENT_TIMESTAMP
+             WHERE chat_id = $1 AND status = 'PENDENTE'
+             RETURNING *`,
+            [chatId]
+        );
+        for (const anterior of substituidas) {
+            await registrarHistoricoAcordo(client, {
+                projetoId: String(sala.projeto_id),
+                usuarioId: req.idUsuario,
+                propostaId: anterior.id_proposta,
+                evento: 'PROPOSTA_SUBSTITUIDA',
+                descricao: 'Proposta pendente substituída por uma nova proposta/contraproposta.',
+                snapshot: { ...anterior, status: 'SUBSTITUIDA' }
+            });
+        }
+        const { rows: propostas } = await client.query(
+            `INSERT INTO ACORDO_PROPOSTA
+             (projeto_id, chat_id, remetente_id, destinatario_id, escopo, valor, prazo, modalidade)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+            [String(sala.projeto_id), chatId, uid, destinatario.id_usuario, escopo, valor, prazo, modalidade]
+        );
+        const proposta = propostas[0];
+        await registrarHistoricoAcordo(client, {
+            projetoId: String(sala.projeto_id),
+            usuarioId: uid,
+            propostaId: proposta.id_proposta,
+            evento: 'PROPOSTA_ENVIADA',
+            descricao: 'Nova proposta enviada no chat.',
+            snapshot: { escopo, valor, prazo, modalidade, status: 'PROPOSTA_PENDENTE' }
+        });
+        await client.query('COMMIT');
+        return res.status(201).json({ mensagem: 'Proposta enviada.', proposta });
+    } catch (erro) {
+        await client.query('ROLLBACK').catch(() => {});
+        console.error('Erro ao enviar proposta pelo chat:', erro.message);
+        return res.status(500).json({ erro: 'Não foi possível enviar a proposta.' });
+    } finally {
+        client.release();
+    }
+});
+
+app.post('/api/chats/:chatId/propostas/:proposalId/aceitar', autenticar, async (req, res) => {
+    const chatId = String(req.params.chatId || '');
+    const proposalId = Number(req.params.proposalId);
+    if (!Number.isSafeInteger(proposalId) || proposalId < 1) return res.status(400).json({ erro: 'Proposta inválida.' });
+    const client = await db.connect();
+    try {
+        await inicializacaoTabelasExtra;
+        await client.query('BEGIN');
+        const { rows: salas } = await client.query('SELECT * FROM CHAT_SALA WHERE id_sala = $1 FOR UPDATE', [chatId]);
+        if (!salas.length || !salas[0].projeto_id || !(await usuarioParticipaNaSala(chatId, req.idUsuario))) {
+            await client.query('ROLLBACK');
+            return res.status(403).json({ erro: 'Você não participa desta conversa de projeto.' });
+        }
+        const sala = salas[0];
+        const { rows: propostas } = await client.query(
+            'SELECT * FROM ACORDO_PROPOSTA WHERE id_proposta = $1 AND chat_id = $2 FOR UPDATE',
+            [proposalId, chatId]
+        );
+        const proposta = propostas[0];
+        if (!proposta || Number(proposta.destinatario_id) !== Number(req.idUsuario) || proposta.status !== 'PENDENTE') {
+            await client.query('ROLLBACK');
+            return res.status(409).json({ erro: 'Esta proposta não está disponível para aceite por você.' });
+        }
+        const { rows: projetoRows } = await client.query(
+            'SELECT criador_id, dados_json FROM PLATAFORMA_PROJETO WHERE id = $1 FOR UPDATE',
+            [String(sala.projeto_id)]
+        );
+        if (!projetoRows.length) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ erro: 'Projeto não encontrado.' });
+        }
+        const projeto = lerPerfil(projetoRows[0].dados_json);
+        const donoId = normalizarIdNum(projetoRows[0].criador_id || projeto.criadorId);
+        const donoEmail = String(projeto.criadorEmail || '').trim().toLowerCase();
+        const { rows: usuarios } = await client.query(
+            `SELECT id_usuario, nome, email FROM USUARIO
+             WHERE LOWER(email) = LOWER($1) OR LOWER(email) = LOWER($2)`,
+            [String(sala.participante1_email || ''), String(sala.participante2_email || '')]
+        );
+        const participantes = usuarios.filter(usuario => [sala.participante1_email, sala.participante2_email]
+            .some(email => String(email || '').toLowerCase() === String(usuario.email || '').toLowerCase()));
+        const criador = participantes.find(usuario =>
+            (donoId && Number(usuario.id_usuario) === donoId) ||
+            (donoEmail && String(usuario.email).toLowerCase() === donoEmail)
+        );
+        const freelancer = participantes.find(usuario => !criador || Number(usuario.id_usuario) !== Number(criador.id_usuario));
+        if (!criador || !freelancer || participantes.length !== 2) {
+            await client.query('ROLLBACK');
+            return res.status(403).json({ erro: 'A conversa não corresponde aos participantes do projeto.' });
+        }
+        const { rows: existing } = await client.query('SELECT * FROM ACORDO_PROJETO WHERE projeto_id = $1 FOR UPDATE', [String(sala.projeto_id)]);
+        const current = existing[0];
+        if (current && (
+            Number(current.criador_id) !== Number(criador.id_usuario) ||
+            Number(current.freelancer_id) !== Number(freelancer.id_usuario) ||
+            current.status === 'CONCLUIDO'
+        )) {
+            await client.query('ROLLBACK');
+            return res.status(409).json({ erro: 'Este acordo não pode receber novas propostas.' });
+        }
+        const { rows: substituidas } = await client.query(
+            `UPDATE ACORDO_PROPOSTA SET status = 'SUBSTITUIDA', atualizado_em = CURRENT_TIMESTAMP
+             WHERE chat_id = $1 AND status = 'PENDENTE' AND id_proposta <> $2
+             RETURNING *`,
+            [chatId, proposalId]
+        );
+        for (const anterior of substituidas) {
+            await registrarHistoricoAcordo(client, {
+                projetoId: String(sala.projeto_id),
+                usuarioId: req.idUsuario,
+                propostaId: anterior.id_proposta,
+                evento: 'PROPOSTA_SUBSTITUIDA',
+                descricao: 'Proposta anterior substituída por uma proposta aceita.',
+                snapshot: { ...anterior, status: 'SUBSTITUIDA' }
+            });
+        }
+        await client.query(
+            "UPDATE ACORDO_PROPOSTA SET status = 'ACEITA', atualizado_em = CURRENT_TIMESTAMP WHERE id_proposta = $1",
+            [proposalId]
+        );
+        if (current) {
+            await client.query(
+                `UPDATE ACORDO_PROJETO SET escopo = $2, valor_acordado = $3, prazo = $4, modalidade = $5,
+                    confirmado_criador_em = NULL, confirmado_freelancer_em = NULL,
+                    confirmado_execucao_criador_em = NULL, confirmado_execucao_freelancer_em = NULL,
+                    status = 'AGUARDANDO_CONFIRMACOES', atualizado_em = CURRENT_TIMESTAMP
+                 WHERE projeto_id = $1`,
+                [String(sala.projeto_id), proposta.escopo, proposta.valor, proposta.prazo, proposta.modalidade]
+            );
+        } else {
+            await client.query(
+                `INSERT INTO ACORDO_PROJETO
+                 (projeto_id, criador_id, freelancer_id, escopo, valor_acordado, prazo, modalidade)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+                [String(sala.projeto_id), criador.id_usuario, freelancer.id_usuario, proposta.escopo, proposta.valor, proposta.prazo, proposta.modalidade]
+            );
+        }
+        const { rows: agreementRows } = await client.query('SELECT * FROM ACORDO_PROJETO WHERE projeto_id = $1', [String(sala.projeto_id)]);
+        const agreement = agreementRows[0];
+        const summary = 'Proposta aceita no chat; ambas as partes precisam confirmar o novo resumo.';
+        await client.query(
+            `INSERT INTO ACORDO_ETAPA (projeto_id, usuario_id, etapa, descricao)
+             VALUES ($1, $2, 'PROPOSTA_ACEITA', $3)`,
+            [String(sala.projeto_id), req.idUsuario, summary]
+        );
+        await registrarHistoricoAcordo(client, {
+            projetoId: String(sala.projeto_id),
+            usuarioId: req.idUsuario,
+            propostaId: proposalId,
+            evento: 'PROPOSTA_ACEITA',
+            descricao: summary,
+            snapshot: agreement
+        });
+        projeto.statusContratacao = 'em_andamento';
+        projeto.freelancerContratado = freelancer.nome;
+        projeto.freelancerContratadoId = `db_${freelancer.id_usuario}`;
+        projeto.freelancerContratadoEmail = freelancer.email;
+        projeto.propostaChatAceitaId = String(proposalId);
+        projeto.entregaStatus = 'EM_EXECUCAO';
+        projeto.pagamentoStatus = 'DIRETO_ENTRE_AS_PARTES';
+        await client.query(
+            `UPDATE PLATAFORMA_PROJETO
+             SET dados_json = $1, criador_id = COALESCE(criador_id, $2), atualizado_em = CURRENT_TIMESTAMP
+             WHERE id = $3`,
+            [JSON.stringify(projeto), String(criador.id_usuario), String(sala.projeto_id)]
+        );
+        await client.query('COMMIT');
+        return res.json({ mensagem: 'Proposta aceita. O resumo do acordo precisa de confirmação mútua.', acordo: agreement });
+    } catch (erro) {
+        await client.query('ROLLBACK').catch(() => {});
+        console.error('Erro ao aceitar proposta do chat:', erro.message);
+        return res.status(500).json({ erro: 'Não foi possível aceitar a proposta.' });
     } finally {
         client.release();
     }
@@ -1804,7 +2112,13 @@ app.get('/api/projetos/:id/acordo', autenticar, async (req, res) => {
              WHERE e.projeto_id = $1 ORDER BY e.id_etapa`,
             [String(req.params.id)]
         );
-        return res.json({ acordo, etapas });
+        const { rows: historico } = await db.query(
+            `SELECT h.*, u.nome AS usuario_nome
+             FROM ACORDO_HISTORICO h LEFT JOIN USUARIO u ON u.id_usuario = h.usuario_id
+             WHERE h.projeto_id = $1 ORDER BY h.id_historico`,
+            [String(req.params.id)]
+        );
+        return res.json({ acordo, etapas, historico });
     } catch (erro) {
         console.error('Erro ao carregar acordo:', erro.message);
         return res.status(500).json({ erro: 'Erro ao carregar o acordo.' });
@@ -1855,6 +2169,13 @@ app.put('/api/projetos/:id/acordo', autenticar, async (req, res) => {
                  VALUES ($1, $2, 'ACORDO_ALTERADO', 'Resumo alterado; ambas as partes precisam confirmar novamente.')`,
                 [projetoId, req.idUsuario]
             );
+            await registrarHistoricoAcordo(client, {
+                projetoId,
+                usuarioId: req.idUsuario,
+                evento: 'ACORDO_ALTERADO',
+                descricao: 'Resumo alterado; ambas as partes precisam confirmar novamente.',
+                snapshot: { escopo, valor, prazo, modalidade, status: 'AGUARDANDO_CONFIRMACOES' }
+            });
         }
         const { rows: atualizado } = await client.query('SELECT * FROM ACORDO_PROJETO WHERE projeto_id = $1', [projetoId]);
         await client.query('COMMIT');
@@ -1904,6 +2225,13 @@ app.post('/api/projetos/:id/acordo/confirmar', autenticar, async (req, res) => {
              VALUES ($1, $2, 'ACORDO_CONFIRMADO', $3)`,
             [projetoId, req.idUsuario, status === 'ATIVO' ? 'Confirmação mútua concluída.' : 'Uma das partes confirmou o acordo.']
         );
+        await registrarHistoricoAcordo(client, {
+            projetoId,
+            usuarioId: req.idUsuario,
+            evento: 'ACORDO_CONFIRMADO',
+            descricao: status === 'ATIVO' ? 'Confirmação mútua concluída.' : 'Uma das partes confirmou o acordo.',
+            snapshot: atualizado[0]
+        });
         await client.query('COMMIT');
         return res.json({ acordo: atualizado[0] });
     } catch (erro) {
@@ -1980,6 +2308,14 @@ app.post('/api/projetos/:id/acordo/etapas', autenticar, async (req, res) => {
             `INSERT INTO ACORDO_ETAPA (projeto_id, usuario_id, etapa, descricao) VALUES ($1, $2, $3, $4)`,
             [projetoId, uid, acao.toUpperCase(), descricao || null]
         );
+        const { rows: acordoHistorico } = await client.query('SELECT * FROM ACORDO_PROJETO WHERE projeto_id = $1', [projetoId]);
+        await registrarHistoricoAcordo(client, {
+            projetoId,
+            usuarioId: uid,
+            evento: acao.toUpperCase(),
+            descricao: descricao || `Etapa registrada: ${acao}.`,
+            snapshot: acordoHistorico[0]
+        });
         const { rows: projetoRows } = await client.query('SELECT dados_json FROM PLATAFORMA_PROJETO WHERE id = $1 FOR UPDATE', [projetoId]);
         if (projetoRows.length) {
             const projeto = lerPerfil(projetoRows[0].dados_json);
@@ -3616,6 +3952,40 @@ async function garantirTabelasExtra() {
             criado_em TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
         )`,
         `CREATE INDEX IF NOT EXISTS idx_acordo_etapa_projeto ON ACORDO_ETAPA (projeto_id, id_etapa)`,
+        `CREATE TABLE IF NOT EXISTS ACORDO_PROPOSTA (
+            id_proposta SERIAL PRIMARY KEY,
+            projeto_id VARCHAR(80) NOT NULL REFERENCES PLATAFORMA_PROJETO(id) ON DELETE CASCADE,
+            chat_id VARCHAR(120) NOT NULL,
+            remetente_id INT NOT NULL REFERENCES USUARIO(id_usuario),
+            destinatario_id INT NOT NULL REFERENCES USUARIO(id_usuario),
+            escopo TEXT NOT NULL,
+            valor NUMERIC(12,2) NOT NULL CHECK (valor > 0),
+            prazo VARCHAR(160) NOT NULL,
+            modalidade VARCHAR(12) NOT NULL CHECK (modalidade IN ('digital', 'presencial')),
+            status VARCHAR(16) NOT NULL DEFAULT 'PENDENTE'
+                CHECK (status IN ('PENDENTE', 'ACEITA', 'SUBSTITUIDA')),
+            criado_em TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            atualizado_em TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            CHECK (remetente_id <> destinatario_id)
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_acordo_proposta_chat ON ACORDO_PROPOSTA (chat_id, id_proposta)`,
+        `CREATE UNIQUE INDEX IF NOT EXISTS idx_acordo_proposta_pendente_chat
+            ON ACORDO_PROPOSTA (chat_id) WHERE status = 'PENDENTE'`,
+        `CREATE TABLE IF NOT EXISTS ACORDO_HISTORICO (
+            id_historico SERIAL PRIMARY KEY,
+            projeto_id VARCHAR(80) NOT NULL REFERENCES PLATAFORMA_PROJETO(id) ON DELETE CASCADE,
+            usuario_id INT REFERENCES USUARIO(id_usuario) ON DELETE SET NULL,
+            proposta_id INT REFERENCES ACORDO_PROPOSTA(id_proposta) ON DELETE SET NULL,
+            evento VARCHAR(40) NOT NULL,
+            descricao TEXT,
+            escopo TEXT,
+            valor NUMERIC(12,2),
+            prazo VARCHAR(160),
+            modalidade VARCHAR(12),
+            status VARCHAR(32),
+            criado_em TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_acordo_historico_projeto ON ACORDO_HISTORICO (projeto_id, id_historico)`,
         `UPDATE PLATAFORMA_PROJETO AS p
             SET criador_id = u.id_usuario::text
             FROM USUARIO AS u

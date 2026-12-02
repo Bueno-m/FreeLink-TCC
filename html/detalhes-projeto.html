@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>FreeLink | Detalhes do Projeto</title>
-  <link rel="stylesheet" href="../css/Style.css?v=13">
+  <link rel="stylesheet" href="../css/Style.css?v=14">
   <link rel="stylesheet" href="../css/login.css">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 </head>
@@ -363,7 +363,22 @@
       <span style="color: var(--primary-color); font-weight: 700;"><i class="fa-solid fa-handshake"></i> Pagamento direto entre as partes</span>
     </div>
 
-    <section id="chatAgreementCard" class="chat-agreement-card" aria-live="polite"></section>
+    <section id="chatNegotiationToolbar" class="chat-negotiation-toolbar" hidden>
+      <span id="chatNegotiationSummary" class="chat-negotiation-summary">Carregando acordo...</span>
+      <div class="chat-negotiation-actions">
+        <button type="button" data-chat-panel="agreement">Ver / Editar Acordo</button>
+        <button type="button" data-chat-panel="proposal">Enviar Proposta</button>
+        <button type="button" data-chat-panel="history">Histórico</button>
+      </div>
+    </section>
+
+    <section id="chatNegotiationPanel" class="chat-negotiation-panel" hidden aria-live="polite">
+      <header class="chat-negotiation-panel-header">
+        <strong id="chatNegotiationPanelTitle">Negociação</strong>
+        <button type="button" id="chatNegotiationClose" class="chat-negotiation-close" aria-label="Fechar painel">Fechar</button>
+      </header>
+      <div id="chatNegotiationPanelContent" class="chat-negotiation-panel-content"></div>
+    </section>
 
     <div class="chat-messages-container" id="chatMessagesContainer">
       <!-- Mensagens renderizadas dinamicamente -->
@@ -396,6 +411,6 @@
 
   <!-- Script principal do projeto -->
   <script src="../js/chat-moderacao.js?v=2"></script>
-  <script src="../js/main.js?v=25"></script>
+  <script src="../js/main.js?v=26"></script>
 </body>
 </html>

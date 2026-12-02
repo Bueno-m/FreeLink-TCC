@@ -1,5 +1,5 @@
 -- MySQL 8.0 migration for the simplified account and direct agreement flow.
--- Run once after the existing USUARIO and PLATAFORMA_PROJETO tables exist.
+-- Run once after USUARIO and PLATAFORMA_PROJETO exist; an existing CHAT_SALA is reused.
 
 ALTER TABLE USUARIO
     ADD COLUMN cnpj CHAR(14) NULL,
@@ -51,4 +51,68 @@ CREATE TABLE IF NOT EXISTS ACORDO_ETAPA (
     CONSTRAINT fk_acordo_etapa_usuario FOREIGN KEY (usuario_id)
         REFERENCES USUARIO (id_usuario) ON DELETE SET NULL,
     INDEX idx_acordo_etapa_projeto (projeto_id, id_etapa)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS CHAT_SALA (
+    id_sala VARCHAR(120) NOT NULL,
+    titulo VARCHAR(200) NULL,
+    projeto_id VARCHAR(80) NULL,
+    proposta_id VARCHAR(80) NULL,
+    participante1_email VARCHAR(150) NULL,
+    participante1_nome VARCHAR(150) NULL,
+    participante2_email VARCHAR(150) NULL,
+    participante2_nome VARCHAR(150) NULL,
+    criado_em DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    atualizado_em DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id_sala),
+    INDEX idx_chat_sala_projeto (projeto_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS ACORDO_PROPOSTA (
+    id_proposta BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    projeto_id VARCHAR(80) NOT NULL,
+    chat_id VARCHAR(120) NOT NULL,
+    remetente_id INT NOT NULL,
+    destinatario_id INT NOT NULL,
+    escopo TEXT NOT NULL,
+    valor DECIMAL(12,2) NOT NULL,
+    prazo VARCHAR(160) NOT NULL,
+    modalidade ENUM('digital', 'presencial') NOT NULL,
+    status ENUM('PENDENTE', 'ACEITA', 'SUBSTITUIDA') NOT NULL DEFAULT 'PENDENTE',
+    criado_em DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    atualizado_em DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id_proposta),
+    CONSTRAINT fk_acordo_proposta_projeto FOREIGN KEY (projeto_id)
+        REFERENCES PLATAFORMA_PROJETO (id) ON DELETE CASCADE,
+    CONSTRAINT fk_acordo_proposta_remetente FOREIGN KEY (remetente_id)
+        REFERENCES USUARIO (id_usuario),
+    CONSTRAINT fk_acordo_proposta_destinatario FOREIGN KEY (destinatario_id)
+        REFERENCES USUARIO (id_usuario),
+    CONSTRAINT chk_acordo_proposta_valor CHECK (valor > 0),
+    CONSTRAINT chk_acordo_proposta_partes CHECK (remetente_id <> destinatario_id),
+    INDEX idx_acordo_proposta_chat (chat_id, id_proposta),
+    INDEX idx_acordo_proposta_destinatario (destinatario_id, status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS ACORDO_HISTORICO (
+    id_historico BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    projeto_id VARCHAR(80) NOT NULL,
+    usuario_id INT NULL,
+    proposta_id BIGINT UNSIGNED NULL,
+    evento VARCHAR(40) NOT NULL,
+    descricao TEXT NULL,
+    escopo TEXT NULL,
+    valor DECIMAL(12,2) NULL,
+    prazo VARCHAR(160) NULL,
+    modalidade ENUM('digital', 'presencial') NULL,
+    status VARCHAR(32) NULL,
+    criado_em DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id_historico),
+    CONSTRAINT fk_acordo_historico_projeto FOREIGN KEY (projeto_id)
+        REFERENCES PLATAFORMA_PROJETO (id) ON DELETE CASCADE,
+    CONSTRAINT fk_acordo_historico_usuario FOREIGN KEY (usuario_id)
+        REFERENCES USUARIO (id_usuario) ON DELETE SET NULL,
+    CONSTRAINT fk_acordo_historico_proposta FOREIGN KEY (proposta_id)
+        REFERENCES ACORDO_PROPOSTA (id_proposta) ON DELETE SET NULL,
+    INDEX idx_acordo_historico_projeto (projeto_id, id_historico)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

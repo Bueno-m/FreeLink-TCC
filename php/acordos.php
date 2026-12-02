@@ -29,6 +29,27 @@ function validar_participante(array $acordo, int $usuarioId): void
     }
 }
 
+function registrar_historico_acordo(PDO $pdo, array $acordo, int $usuarioId, string $evento, string $descricao, ?int $propostaId = null): void
+{
+    $statement = $pdo->prepare(
+        'INSERT INTO ACORDO_HISTORICO
+         (projeto_id, usuario_id, proposta_id, evento, descricao, escopo, valor, prazo, modalidade, status)
+         VALUES (:projeto, :usuario, :proposta, :evento, :descricao, :escopo, :valor, :prazo, :modalidade, :status)'
+    );
+    $statement->execute([
+        ':projeto' => $acordo['projeto_id'],
+        ':usuario' => $usuarioId,
+        ':proposta' => $propostaId,
+        ':evento' => $evento,
+        ':descricao' => $descricao,
+        ':escopo' => $acordo['escopo'] ?? null,
+        ':valor' => $acordo['valor_acordado'] ?? null,
+        ':prazo' => $acordo['prazo'] ?? null,
+        ':modalidade' => $acordo['modalidade'] ?? null,
+        ':status' => $acordo['status'] ?? null,
+    ]);
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'GET') {
     $acordo = carregar_acordo($pdo, $projetoId);
     if (!$acordo) {
@@ -41,7 +62,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
          WHERE e.projeto_id = :projeto ORDER BY e.id_etapa'
     );
     $history->execute([':projeto' => $projetoId]);
-    api_responder(200, ['acordo' => $acordo, 'etapas' => $history->fetchAll()]);
+    $versions = $pdo->prepare(
+        'SELECT h.*, u.nome AS usuario_nome
+         FROM ACORDO_HISTORICO h LEFT JOIN USUARIO u ON u.id_usuario = h.usuario_id
+         WHERE h.projeto_id = :projeto ORDER BY h.id_historico'
+    );
+    $versions->execute([':projeto' => $projetoId]);
+    api_responder(200, ['acordo' => $acordo, 'etapas' => $history->fetchAll(), 'historico' => $versions->fetchAll()]);
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'PUT') {
@@ -92,6 +119,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'PUT') {
                 ':prazo' => $prazo,
                 ':modalidade' => $modalidade,
             ]);
+            $acordoCriado = carregar_acordo($pdo, $projetoId);
+            if ($acordoCriado) {
+                registrar_historico_acordo($pdo, $acordoCriado, $usuarioId, 'ACORDO_CRIADO', 'Resumo do acordo criado; aguardando confirmação mútua.');
+            }
             $history = $pdo->prepare(
                 "INSERT INTO ACORDO_ETAPA (projeto_id, usuario_id, etapa, descricao)
                  VALUES (:projeto, :usuario, 'ACORDO_CRIADO', 'Resumo do acordo criado; aguardando confirmação mútua.')"
@@ -128,6 +159,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'PUT') {
                  VALUES (:projeto, :usuario, 'ACORDO_ALTERADO', 'Resumo alterado; ambas as partes precisam confirmar novamente.')"
             );
             $history->execute([':projeto' => $projetoId, ':usuario' => $usuarioId]);
+            $acordoAtualizado = carregar_acordo($pdo, $projetoId);
+            if ($acordoAtualizado) {
+                registrar_historico_acordo($pdo, $acordoAtualizado, $usuarioId, 'ACORDO_ALTERADO', 'Resumo alterado; ambas as partes precisam confirmar novamente.');
+            }
         }
         $pdo->commit();
         api_responder(200, ['exigeNovaConfirmacao' => $changed, 'acordo' => carregar_acordo($pdo, $projetoId)]);
@@ -217,6 +252,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ':etapa' => strtoupper($action),
             ':descricao' => $historyDescription,
         ]);
+        $acordoAtualizado = carregar_acordo($pdo, $projetoId);
+        if ($acordoAtualizado) {
+            registrar_historico_acordo($pdo, $acordoAtualizado, $usuarioId, strtoupper($action), $historyDescription);
+        }
         if ($action === 'confirmar_entrega' || ($action === 'confirmar_execucao' && $status === 'CONCLUIDO')) {
             $project = $pdo->prepare('SELECT dados_json FROM PLATAFORMA_PROJETO WHERE id = :id FOR UPDATE');
             $project->execute([':id' => $projetoId]);
