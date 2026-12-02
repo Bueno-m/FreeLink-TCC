@@ -156,7 +156,7 @@
               <div class="how-step-number">3</div>
               <div class="how-step-text">
                 <h4>Pague com total segurança</h4>
-                <p>O pagamento fica retido em custódia segura e só é transferido ao freelancer após sua aprovação final.</p>
+                <p>O valor e o prazo são combinados diretamente entre contratante e freelancer, com o acordo registrado no chat.</p>
               </div>
             </div>
           </div>
@@ -403,7 +403,7 @@
           </button>
         </div>
 
-        <a href="postar-trabalho.html" id="btn-publicar-projeto-feed" data-company-only class="see-more" style="font-weight: 600; display: inline-flex; align-items: center; gap: 6px;">
+        <a href="postar-trabalho.html" id="btn-publicar-projeto-feed" class="see-more" style="font-weight: 600; display: inline-flex; align-items: center; gap: 6px;">
           <i class="fa-solid fa-plus-circle"></i> Publicar Novo Projeto &gt;
         </a>
       </div>
@@ -439,9 +439,8 @@
         <h4>Para Clientes</h4>
         <ul>
           <li><a href="registro.html?tipo=contratante">Como Contratar</a></li>
-          <li data-company-only><a href="postar-trabalho.html" data-company-only>Publicar Projeto</a></li>
-          <li data-company-only><a href="carteira.html" data-company-only>Carteira Digital</a></li>
-          <li><a href="#como-funciona">Garantia de Pagamento</a></li>
+          <li><a href="postar-trabalho.html">Publicar Projeto</a></li>
+          <li><a href="carteira.html">Pagamento direto entre as partes</a></li>
           <li><a href="index.html">Buscar Freelancers</a></li>
         </ul>
       </div>
@@ -476,7 +475,7 @@
 
   <!-- Script principal do projeto -->
   <script src="../js/chat-moderacao.js?v=2"></script>
-  <script src="../js/main.js?v=24"></script>
+  <script src="../js/main.js?v=25"></script>
   <script>
     (async function carregarMetricas() {
       const set = (id, texto) => { const el = document.getElementById(id); if (el) el.textContent = texto; };

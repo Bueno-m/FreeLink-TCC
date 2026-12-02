@@ -18,8 +18,7 @@
     </div>
     <nav class="nav-links">
       <a href="index.html">Início</a>
-      <a href="postar-trabalho.html" data-company-only>Postar Projeto</a>
-      <a href="carteira.html" data-company-only>Carteira</a>
+      <a href="postar-trabalho.html">Postar Projeto</a>
       <a href="suporte.html">Suporte</a>
       <a href="perfil.html">Meu Perfil</a>
       <a href="configuracoes.html">Configurações</a>
@@ -52,7 +51,7 @@
             Carregando detalhes do projeto...
           </h1>
           <div class="project-detail-meta">
-            <span><i class="fa-regular fa-building" style="color: var(--primary-color); margin-right: 5px;"></i> <span id="detalhe-empresa">-</span></span>
+            <span><i class="fa-regular fa-user" style="color: var(--primary-color); margin-right: 5px;"></i> <span id="detalhe-empresa">-</span></span>
             <a id="detalhe-perfil-publicador" class="project-publisher-link hidden" href="#">
               Ver perfil do publicador <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>
             </a>
@@ -361,8 +360,10 @@
 
     <div class="chat-project-badge-bar">
       <span><i class="fa-solid fa-briefcase"></i> Projeto: <strong id="chatHeaderProjectTitle">-</strong></span>
-      <span style="color: var(--primary-color); font-weight: 700;"><i class="fa-solid fa-shield-halved"></i> Chat Seguro</span>
+      <span style="color: var(--primary-color); font-weight: 700;"><i class="fa-solid fa-handshake"></i> Pagamento direto entre as partes</span>
     </div>
+
+    <section id="chatAgreementCard" class="chat-agreement-card" aria-live="polite"></section>
 
     <div class="chat-messages-container" id="chatMessagesContainer">
       <!-- Mensagens renderizadas dinamicamente -->
@@ -393,46 +394,8 @@
     </form>
   </div>
 
-  <!-- MODAL DE ENTREGA DE TRABALHO (INICIA PRAZO DE 7 DIAS) -->
-  <div id="modal-entrega-trabalho" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.65); backdrop-filter: blur(5px); z-index: 99999; justify-content: center; align-items: center; padding: 20px;">
-    <div class="login-card" style="max-width: 520px; width: 100%; position: relative;">
-      <button type="button" onclick="fecharModalEntrega()" style="position: absolute; top: 18px; right: 18px; background: transparent; border: none; font-size: 20px; cursor: pointer; color: var(--text-muted);" title="Fechar">
-        <i class="fa-solid fa-xmark"></i>
-      </button>
-      <div class="login-header" style="margin-bottom: 18px;">
-        <div style="width: 48px; height: 48px; border-radius: 50%; background: var(--primary-light); color: var(--primary-color); display: inline-flex; align-items: center; justify-content: center; font-size: 20px; margin-bottom: 10px; border: 1px solid var(--primary-border);">
-          <i class="fa-solid fa-box-open"></i>
-        </div>
-        <h2 style="font-size: 20px; color: var(--text-heading); font-weight: 800; margin-bottom: 4px;">Registrar Entrega do Projeto</h2>
-        <p style="font-size: 13.5px; color: var(--text-muted);">Após o envio, a empresa terá 7 dias para aprovar ou abrir disputa no suporte antes da liberação automática do pagamento.</p>
-      </div>
-      <form id="form-entrega-trabalho" class="login-form">
-        <label class="input-group">
-          <span>Resumo / Observações da Entrega *</span>
-          <div class="input-wrapper" style="align-items: flex-start; padding-top: 10px;">
-            <i class="fa-solid fa-align-left" style="margin-top: 4px;"></i>
-            <textarea id="entrega-nota" rows="4" placeholder="Descreva os arquivos entregues, instruções de acesso ou observações importantes..." required style="width: 100%; border: none; outline: none; background: transparent; font-family: inherit; color: var(--text-color); resize: vertical;"></textarea>
-          </div>
-        </label>
-        <label class="input-group">
-          <span>Link dos Arquivos / Repositório (opcional)</span>
-          <div class="input-wrapper">
-            <i class="fa-solid fa-link"></i>
-            <input type="url" id="entrega-link" placeholder="https://...">
-          </div>
-        </label>
-        <div style="display: flex; gap: 12px; margin-top: 8px;">
-          <button type="button" onclick="fecharModalEntrega()" class="social-btn" style="flex: 1; padding: 12px;">Cancelar</button>
-          <button type="submit" class="login-btn" style="flex: 1.4; padding: 12px;">
-            <i class="fa-solid fa-check"></i> Confirmar Entrega
-          </button>
-        </div>
-      </form>
-    </div>
-  </div>
-
   <!-- Script principal do projeto -->
   <script src="../js/chat-moderacao.js?v=2"></script>
-  <script src="../js/main.js?v=24"></script>
+  <script src="../js/main.js?v=25"></script>
 </body>
 </html>

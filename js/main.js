@@ -727,12 +727,10 @@ function verificarProtecaoRotas() {
   const usuario = getCurrentUser();
   const path = window.location.pathname.toLowerCase();
 
-  const rotasPrivadas = ['postar-trabalho.html', 'perfil.html', 'carteira.html', 'suporte.html'];
-  const rotasSomenteEmpresa = ['postar-trabalho.html', 'carteira.html'];
+  const rotasPrivadas = ['postar-trabalho.html', 'perfil.html', 'suporte.html'];
   const rotasAuth = ['login.html', 'registro.html'];
 
   const emRotaPrivada = rotasPrivadas.some(rota => path.includes(rota));
-  const emRotaEmpresa = rotasSomenteEmpresa.some(rota => path.includes(rota));
   const emRotaAuth = rotasAuth.some(rota => path.includes(rota));
 
   const isSubfolder = window.location.pathname.includes('/html/') || 
@@ -743,13 +741,6 @@ function verificarProtecaoRotas() {
     setFlashMessage('Acesso restrito: Faça login para acessar esta página.', 'info');
     const loginTarget = isSubfolder ? 'login.html' : 'html/login.html';
     window.location.replace(loginTarget);
-    return;
-  }
-
-  if (emRotaEmpresa && autenticado && !ehContaEmpresa(usuario)) {
-    setFlashMessage('Acesso exclusivo para contas de empresa.', 'error');
-    const homeTarget = isSubfolder ? 'index.html' : 'html/index.html';
-    window.location.replace(homeTarget);
     return;
   }
 
@@ -947,11 +938,10 @@ function atualizarNavbarAutenticacao() {
         <a href="#projetos-destaque">Vagas em Aberto</a>
         <a href="configuracoes.html">Configurações</a>
       `;
-    } else if (empresa) {
+    } else if (empresa || freelancer) {
       navLinks.innerHTML = `
         <a href="index.html" class="active">Início</a>
-        <a href="${prefix}postar-trabalho.html" data-company-only>Postar Projeto</a>
-        <a href="${prefix}carteira.html" data-company-only>Carteira</a>
+        <a href="${prefix}postar-trabalho.html">Postar Projeto</a>
         <a href="${prefix}suporte.html">Suporte</a>
         <a href="${prefix}perfil.html">Meu Perfil</a>
         <a href="${prefix}configuracoes.html">Configurações</a>
@@ -966,16 +956,8 @@ function atualizarNavbarAutenticacao() {
     }
   }
 
-  // Oculta/exibe elementos exclusivos de empresa (ex.: Postar Projeto e Carteira) e de freelancer
-  document.querySelectorAll('[data-company-only], a[href*="postar-trabalho.html"], a[href*="carteira.html"]').forEach(el => {
-    if (empresa) {
-      el.style.display = el.dataset.origDisplay || '';
-    } else {
-      if (!el.dataset.origDisplay && el.style.display && el.style.display !== 'none') {
-        el.dataset.origDisplay = el.style.display;
-      }
-      el.style.display = 'none';
-    }
+  document.querySelectorAll('a[href*="postar-trabalho.html"]').forEach(el => {
+    el.style.display = autenticado ? '' : 'none';
   });
   document.querySelectorAll('[data-freelancer-only]').forEach(el => {
     el.style.display = freelancer ? '' : 'none';
@@ -1209,12 +1191,6 @@ function projetoPertenceAoUsuarioOuParticipa(trabalho, usuarioLogado) {
   if (!trabalho || !usuarioLogado) return false;
   if (projetoPertenceAoUsuario(trabalho, usuarioLogado)) return true;
   const emailUser = String(usuarioLogado.email || '').trim().toLowerCase();
-  const nomeUser = String(usuarioLogado.nome || '').trim().toLowerCase();
-  if (ehContaEmpresa(usuarioLogado)) {
-    const emailProj = String(trabalho.criadorEmail || '').trim().toLowerCase();
-    if (emailProj && emailUser && emailProj === emailUser) return true;
-    return !trabalho.criadorId && trabalho.empresa && nomeUser && trabalho.empresa.trim().toLowerCase() === nomeUser;
-  }
   const idUserNorm = String(usuarioLogado.dbId || usuarioLogado.id || '').replace(/^(db_|google_)/i, '');
   const idFreeNorm = String(trabalho.freelancerContratadoId || '').replace(/^(db_|google_)/i, '');
   if (idUserNorm && idFreeNorm && idUserNorm === idFreeNorm) return true;
@@ -1289,7 +1265,6 @@ function renderizarTrabalhos(termoBusca = '', categoriaFiltro = '', apenasMeusPr
     const skills = Array.isArray(trabalho.habilidades) ? trabalho.habilidades : (trabalho.habilidades ? trabalho.habilidades.split(',') : []);
     const skillsHtml = skills.slice(0, 3).map(s => `<span class="skill-tag">${escapeHtml(s.trim())}</span>`).join('');
     const statusProj = String(trabalho.statusContratacao || 'aberto').toLowerCase();
-    const entregaSt = String((trabalho.custodia && trabalho.custodia.status) || trabalho.entregaStatus || '').toUpperCase();
     const mostrarExcluir = apenasMeusProjetos && projetoPertenceAoUsuario(trabalho, usuarioLogado) && statusProj === 'aberto';
     const urlPerfilPublicador = obterUrlPerfilPublicador(trabalho, usuariosPublicadores);
     const nomePublicador = trabalho.empresa || 'Cliente FreeLink';
@@ -1300,14 +1275,8 @@ function renderizarTrabalhos(termoBusca = '', categoriaFiltro = '', apenasMeusPr
     let badgeStatusHtml = '';
     if (statusProj === 'concluido') {
       badgeStatusHtml = `<span class="project-status-pill status-concluido"><i class="fa-solid fa-circle-check"></i> Projeto concluído</span>`;
-    } else if (entregaSt === 'EM_DISPUTA') {
-      badgeStatusHtml = `<span class="project-status-pill status-disputa"><i class="fa-solid fa-triangle-exclamation"></i> Em mediação no suporte</span>`;
-    } else if (entregaSt === 'REPASSE_PENDENTE') {
-      badgeStatusHtml = `<span class="project-status-pill status-andamento"><i class="fa-solid fa-arrow-right-arrow-left"></i> Repasse Pix em processamento</span>`;
-    } else if (entregaSt === 'REPASSE_FALHOU') {
-      badgeStatusHtml = `<span class="project-status-pill status-disputa"><i class="fa-solid fa-triangle-exclamation"></i> Repasse em revisão</span>`;
     } else if (statusProj === 'em_andamento') {
-      badgeStatusHtml = `<span class="project-status-pill status-andamento"><i class="fa-solid fa-hourglass-half"></i> ${entregaSt === 'ENTREGUE' ? 'Entregue · Aguardando aprovação' : 'Em andamento · Propostas encerradas'}</span>`;
+      badgeStatusHtml = `<span class="project-status-pill status-andamento"><i class="fa-solid fa-hourglass-half"></i> Em andamento · Propostas encerradas</span>`;
     }
 
     return `
@@ -1605,6 +1574,132 @@ function validarCNPJ(valor) {
 function configurarRegistro() {
   const form = document.getElementById('form-registro');
   if (!form) return;
+
+  if (form.hasAttribute('data-registro-enxuto')) {
+    const cardsTipo = Array.from(form.querySelectorAll('.account-type-card'));
+    const alertContainer = document.getElementById('registro-alert') || criarAlertContainer(form);
+    const tipoParam = new URLSearchParams(window.location.search).get('tipo');
+    let tipoSelecionado = tipoParam === 'contratante' || tipoParam === 'cliente' ? 'contratante' : 'freelancer';
+    const cpfInput = document.getElementById('reg-cpf');
+    const cnpjInput = document.getElementById('reg-documento');
+    const telefoneInput = document.getElementById('reg-telefone');
+    const mascaraDigitos = (valor, limite) => valor.replace(/\D/g, '').slice(0, limite);
+    const mascaraCPF = valor => mascaraDigitos(valor, 11)
+      .replace(/^(\d{3})(\d)/, '$1.$2').replace(/^(\d{3})\.(\d{3})(\d)/, '$1.$2.$3').replace(/\.(\d{3})(\d)/, '.$1-$2');
+    const mascaraCNPJ = valor => mascaraDigitos(valor, 14)
+      .replace(/^(\d{2})(\d)/, '$1.$2').replace(/^(\d{2})\.(\d{3})(\d)/, '$1.$2.$3')
+      .replace(/\.(\d{3})(\d)/, '.$1/$2').replace(/(\d{4})(\d)/, '$1-$2');
+
+    cpfInput.addEventListener('input', () => { cpfInput.value = mascaraCPF(cpfInput.value); });
+    cnpjInput.addEventListener('input', () => { cnpjInput.value = mascaraCNPJ(cnpjInput.value); });
+    telefoneInput.addEventListener('input', () => {
+      const digits = mascaraDigitos(telefoneInput.value, 11);
+      telefoneInput.value = digits.length > 10
+        ? digits.replace(/^(\d{2})(\d{5})(\d{0,4}).*/, '($1) $2-$3')
+        : digits.length > 6
+          ? digits.replace(/^(\d{2})(\d{4})(\d{0,4}).*/, '($1) $2-$3')
+          : digits.length > 2 ? digits.replace(/^(\d{2})(\d*)/, '($1) $2') : digits;
+    });
+
+    form.querySelectorAll('[data-toggle-password]').forEach(button => {
+      button.addEventListener('click', () => {
+        const input = document.getElementById(button.dataset.togglePassword);
+        const icon = button.querySelector('i');
+        if (!input) return;
+        const mostrar = input.type === 'password';
+        input.type = mostrar ? 'text' : 'password';
+        button.setAttribute('aria-label', mostrar ? 'Ocultar senha' : 'Mostrar senha');
+        button.setAttribute('aria-pressed', String(mostrar));
+        if (icon) icon.className = mostrar ? 'fa-regular fa-eye-slash' : 'fa-regular fa-eye';
+      });
+    });
+
+    const atualizarTipo = tipo => {
+      tipoSelecionado = tipo;
+      document.getElementById('reg-tipo').value = tipo;
+      cardsTipo.forEach(card => card.classList.toggle('selected', card.dataset.type === tipo));
+      const pessoaFisica = tipo === 'freelancer';
+      document.getElementById('grupo-cpf').hidden = !pessoaFisica;
+      document.getElementById('grupo-cnpj').hidden = pessoaFisica;
+      cpfInput.required = pessoaFisica;
+      cnpjInput.required = !pessoaFisica;
+      document.getElementById('lbl-nome').textContent = pessoaFisica ? 'Nome completo *' : 'Nome da Empresa / Razão Social *';
+      document.getElementById('reg-nome').placeholder = pessoaFisica ? 'Seu nome completo' : 'Razão social da empresa';
+    };
+
+    cardsTipo.forEach(card => card.addEventListener('click', () => atualizarTipo(card.dataset.type)));
+    atualizarTipo(tipoSelecionado);
+
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      const valor = id => document.getElementById(id).value.trim();
+      const nome = valor('reg-nome');
+      const email = valor('reg-email').toLowerCase();
+      const senha = document.getElementById('reg-senha').value;
+      const repetirSenha = document.getElementById('reg-confirma-senha').value;
+      const telefone = valor('reg-telefone');
+      const cidade = valor('reg-cidade');
+
+      if (senha !== repetirSenha) {
+        exibirAlertaFormulario(alertContainer, 'As senhas digitadas não coincidem.');
+        return;
+      }
+      if (senha.length < 6 || senha.length > 200) {
+        exibirAlertaFormulario(alertContainer, 'A senha deve conter entre 6 e 200 caracteres.');
+        return;
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        exibirAlertaFormulario(alertContainer, 'Informe um e-mail válido.');
+        return;
+      }
+      if (telefone.replace(/\D/g, '').length < 10 || !cidade) {
+        exibirAlertaFormulario(alertContainer, 'Informe telefone com DDD e cidade/região.');
+        return;
+      }
+
+      const dadosPerfil = {
+        telefone,
+        cidade,
+        localizacao: cidade,
+        ...(tipoSelecionado === 'freelancer'
+          ? { cpf: valor('reg-cpf') }
+          : { cnpj: valor('reg-documento'), razaoSocial: nome, empresa: nome, tipoPessoa: 'PJ' })
+      };
+      if (tipoSelecionado === 'freelancer' && !validarCPF(dadosPerfil.cpf)) {
+        exibirAlertaFormulario(alertContainer, 'CPF inválido. Verifique os números digitados.');
+        return;
+      }
+      if (tipoSelecionado === 'contratante' && !validarCNPJ(dadosPerfil.cnpj)) {
+        exibirAlertaFormulario(alertContainer, 'CNPJ inválido. Verifique os números digitados.');
+        return;
+      }
+
+      try {
+        const response = await fetch('/api/auth/registro', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            nome, email, senha, tipo: tipoSelecionado, perfil: dadosPerfil,
+            telefone, cidade, cpf: dadosPerfil.cpf || '', cnpj: dadosPerfil.cnpj || ''
+          })
+        });
+        const dados = await response.json();
+        if (!response.ok) {
+          exibirAlertaFormulario(alertContainer, dados.erro || 'Erro ao criar a conta.');
+          return;
+        }
+        const usuario = registrarUsuarioServidor(dados.usuario, dados.token);
+        login(usuario);
+        marcarContaRecemCriada(usuario.email);
+        setFlashMessage(`Bem-vindo(a), ${nome}! Sua conta foi criada.`, 'success');
+        window.location.href = 'index.html';
+      } catch (erro) {
+        console.error('Erro de conexão no cadastro:', erro);
+        exibirAlertaFormulario(alertContainer, 'Não foi possível conectar ao servidor para salvar sua conta.');
+      }
+    });
+    return;
+  }
 
   const urlParams = new URLSearchParams(window.location.search);
   const tipoParam = urlParams.get('tipo');
@@ -2118,63 +2213,18 @@ function configurarFormularioPostagem() {
   if (!form) return;
 
   const usuarioLogado = getCurrentUser();
-  if (!ehContaEmpresa(usuarioLogado)) {
-    showToast('Apenas contas de empresa podem publicar projetos.', 'error');
-    window.location.replace('index.html');
+  if (!usuarioLogado) {
+    showToast('Entre na sua conta para publicar um projeto.', 'info');
+    window.location.replace('login.html?redirect=postar-trabalho.html');
     return;
   }
-
-  const inputOrc = document.getElementById('orcamento');
-  const elSaldo = document.getElementById('postar-saldo-disponivel');
-  const elBase = document.getElementById('postar-valor-base');
-  const elTaxa = document.getElementById('postar-taxa-freelink');
-  const elTotal = document.getElementById('postar-valor-total');
-  const btnDep = document.getElementById('btn-abrir-deposito-postar');
-
-  let saldoAtual = 0;
-  const atualizarResumoOrcamento = () => {
-    const val = lerNumeroMoeda(inputOrc ? inputOrc.value : 0);
-    const calc = calcularResumoTaxa20(val);
-    if (elBase) elBase.textContent = formatarMoedaBRL(calc.valorBase);
-    if (elTaxa) elTaxa.textContent = formatarMoedaBRL(calc.taxaPlataforma);
-    if (elTotal) elTotal.textContent = formatarMoedaBRL(calc.valorTotal);
-  };
-
-  const carregarSaldoCarteiraPostar = async () => {
-    const token = localStorage.getItem('freelink_token');
-    if (!token || !elSaldo) return;
-    try {
-      const res = await fetch('/api/carteira', { headers: { 'Authorization': 'Bearer ' + token } });
-      if (res.ok) {
-        const d = await res.json();
-        saldoAtual = Number(d.carteira && d.carteira.saldoDisponivel || 0);
-        elSaldo.textContent = formatarMoedaBRL(saldoAtual);
-        elSaldo.style.color = 'var(--primary-color)';
-      } else {
-        elSaldo.textContent = 'R$ 0,00';
-      }
-    } catch (e) {
-      elSaldo.textContent = 'Indisponível';
-    }
-  };
-
-  if (inputOrc) inputOrc.addEventListener('input', atualizarResumoOrcamento);
-  if (btnDep) {
-    btnDep.addEventListener('click', () => {
-      const valOrc = lerNumeroMoeda(inputOrc ? inputOrc.value : 0);
-      const sugerido = valOrc > saldoAtual ? (valOrc - saldoAtual) : (valOrc || 500);
-      abrirModalDepositoCarteira(sugerido, () => carregarSaldoCarteiraPostar());
-    });
-  }
-  atualizarResumoOrcamento();
-  carregarSaldoCarteiraPostar();
 
   form.addEventListener('submit', async function(event) {
     event.preventDefault();
 
     const userAtual = getCurrentUser();
-    if (!ehContaEmpresa(userAtual)) {
-      showToast('Apenas empresas podem publicar projetos.', 'error');
+    if (!userAtual) {
+      showToast('Entre na sua conta para publicar um projeto.', 'error');
       return;
     }
     const token = localStorage.getItem('freelink_token');
@@ -2241,14 +2291,6 @@ function configurarFormularioPostagem() {
         body: JSON.stringify({ projeto: novoProjeto })
       });
       const dados = await res.json().catch(() => ({}));
-      if (res.status === 402 && dados.codigo === 'SALDO_INSUFICIENTE') {
-        showToast(dados.erro || 'Saldo insuficiente na carteira. Adicione saldo para publicar.', 'info');
-        abrirModalDepositoCarteira(dados.valorFaltanteBase || valorBase, () => {
-          carregarSaldoCarteiraPostar();
-          showToast('Saldo creditado! Agora clique em "Publicar Projeto Agora".', 'success');
-        });
-        return;
-      }
       if (!res.ok) {
         showToast(dados.erro || 'Não foi possível publicar o projeto.', 'error');
         return;
@@ -2259,7 +2301,7 @@ function configurarFormularioPostagem() {
       projetos.unshift(projetoFinal);
       salvarProjetos(projetos);
 
-      setFlashMessage('🎉 Projeto publicado com sucesso e valor garantido na carteira!', 'success');
+      setFlashMessage('Projeto publicado! O pagamento será combinado diretamente entre as partes.', 'success');
       window.location.href = `detalhes-projeto.html?id=${encodeURIComponent(projetoFinal.id)}`;
     } catch (e) {
       showToast('Erro de conexão com o servidor ao publicar projeto.', 'error');
@@ -2389,6 +2431,21 @@ function renderizarPainelCustodiaProjeto(projeto, papel) {
   const cust = projeto.custodia;
   const statusContratacao = String(projeto.statusContratacao || 'aberto').toLowerCase();
   if (statusContratacao === 'aberto' && !cust) return '';
+  return `
+    <div class="escrow-status-card">
+      <div class="escrow-status-header">
+        <div>
+          <h3 style="font-size:16.5px;color:var(--text-heading);font-weight:800;margin-bottom:4px;">
+            <i class="fa-solid fa-handshake" style="color:var(--primary-color);"></i> Acordo entre as partes
+          </h3>
+          <p style="font-size:13.5px;color:var(--text-muted);margin:0;">
+            O pagamento é combinado diretamente entre contratante e freelancer. O FreeLink não recebe nem mantém valores.
+            Consulte o resumo do acordo e registre as etapas no chat do projeto.
+          </p>
+        </div>
+      </div>
+    </div>
+  `;
 
   const st = String((cust && cust.status) || projeto.entregaStatus || (statusContratacao === 'concluido' ? 'LIBERADO' : 'EM_CUSTODIA')).toUpperCase();
   const valorAcordado = cust ? Number(cust.valorAcordado || cust.valorOrcamentoRetido || 0) : lerNumeroMoeda(projeto.orcamento);
@@ -2551,7 +2608,7 @@ window.aprovarEntregaProjeto = async function(projetoId) {
       showToast(dados.erro || 'Não foi possível liberar o pagamento.', 'error');
       return;
     }
-    showToast('✅ Entrega aprovada e valor liberado no registro do FreeLink!', 'success');
+    showToast('Etapa registrada no histórico do projeto.', 'success');
     await sincronizarProjetosComServidor();
     await carregarDetalhesProjeto();
     setTimeout(() => abrirModalAvaliacao(projetoId, 'contratante'), 350);
@@ -2587,10 +2644,6 @@ function configurarEnvioProposta(projeto) {
     if (!usuarioLogado) {
       showToast('Faça login como freelancer para enviar sua proposta.', 'info');
       window.location.href = `login.html?redirect=detalhes-projeto.html?id=${encodeURIComponent(projeto.id)}`;
-      return true;
-    }
-    if (ehContaEmpresa(usuarioLogado)) {
-      showToast('Apenas contas de freelancer podem enviar propostas.', 'error');
       return true;
     }
     if (propostaJaAceita) {
@@ -2648,7 +2701,7 @@ function configurarEnvioProposta(projeto) {
               <i class="fa-solid fa-trophy" style="color: #f59e0b;"></i> Projeto concluído
             </span>
             <h3 style="font-size: 19px; font-weight: 800; color: var(--text-heading); margin: 6px 0 2px;">
-              Parceria Concluída &amp; Pagamento Liberado
+              Projeto concluído
             </h3>
             <p style="font-size: 13.5px; color: var(--text-muted); margin: 0;">
               Empresa: <strong>${escapeHtml(projeto.empresa)}</strong> | Freelancer: <strong>${escapeHtml(projeto.freelancerContratado || 'Contratado')}</strong>
@@ -2763,7 +2816,7 @@ function configurarEnvioProposta(projeto) {
           <div>
             <h2>
               <i class="fa-solid fa-users-gear" style="color: var(--primary-color);"></i>
-              Painel da Empresa: Candidatos &amp; Propostas
+              Painel do Publicador: Candidatos &amp; Propostas
             </h2>
             <p style="font-size: 13px; color: var(--text-muted); margin-top: 4px;">
               Você publicou este projeto. Acompanhe as propostas recebidas e confira os perfis dos candidatos.
@@ -2801,7 +2854,7 @@ function configurarEnvioProposta(projeto) {
             </h3>
             <p style="color: var(--text-muted); font-size: 14px;">
               ${isConcluido 
-                ? 'O valor foi liberado no registro do FreeLink; repasse bancário depende da integração de transferências. As avaliações estão arquivadas.'
+                ? 'As etapas do acordo foram concluídas; o pagamento foi combinado diretamente entre as partes.'
                 : `Valor acordado: <strong>R$ ${escapeHtml(minhaProposta.valor)}</strong> | Prazo: <strong>${escapeHtml(minhaProposta.prazo)}</strong>.`}
             </p>
           </div>
@@ -2828,7 +2881,7 @@ function configurarEnvioProposta(projeto) {
               <i class="fa-solid fa-lock" style="color: var(--text-muted);"></i> Propostas Encerradas
             </h3>
             <p style="color: var(--text-muted); font-size: 13.5px; margin: 0;">
-              A empresa já aceitou uma proposta para este projeto. Não é mais possível enviar novas propostas.
+              O publicador já aceitou uma proposta para este projeto. Não é mais possível enviar novas propostas.
             </p>
           </div>
           <span class="proposal-status-badge status-recusada">Encerrado</span>
@@ -2843,7 +2896,7 @@ function configurarEnvioProposta(projeto) {
           <div style="background: var(--bg-card); border: 1.5px solid var(--border-color); padding: 22px 28px; border-radius: 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px;">
             <div>
               <h4 style="font-size: 16px; color: var(--text-heading); margin-bottom: 4px;">Proposta Recusada</h4>
-              <p style="font-size: 13.5px; color: var(--text-muted);">A empresa não selecionou esta proposta, mas você pode enviar uma nova oferta enquanto o projeto estiver aberto.</p>
+              <p style="font-size: 13.5px; color: var(--text-muted);">Sua proposta não foi selecionada, mas você pode enviar uma nova oferta enquanto o projeto estiver aberto.</p>
             </div>
             <div style="display: flex; align-items: center; gap: 10px;">
               <span class="proposal-status-badge status-recusada"><i class="fa-solid fa-circle-xmark"></i> Não Selecionado</span>
@@ -2871,18 +2924,6 @@ function configurarEnvioProposta(projeto) {
         `;
         return;
       }
-    } else if (usuarioLogado && ehContaEmpresa(usuarioLogado)) {
-      containerAcao.innerHTML = `
-        <div style="background: var(--bg-card); border: 1.5px solid var(--border-color); padding: 22px 28px; border-radius: 16px;">
-          <h3 style="font-size: 17px; color: var(--text-heading); margin-bottom: 4px;">
-            <i class="fa-solid fa-building" style="color: var(--primary-color);"></i> Conta Empresarial
-          </h3>
-          <p style="color: var(--text-muted); font-size: 13.5px; margin: 0;">
-            Apenas contas de freelancer podem enviar propostas para projetos publicados no FreeLink.
-          </p>
-        </div>
-      `;
-      return;
     } else {
       containerAcao.innerHTML = `
         ${bannerConcluidoHtml}
@@ -3018,12 +3059,6 @@ window.aceitarProposta = async function(projetoId, propostaId) {
     });
     const dados = await res.json().catch(() => ({}));
 
-    if (res.status === 402 && dados.codigo === 'SALDO_INSUFICIENTE') {
-      showToast(dados.erro || 'Saldo insuficiente na carteira para garantir esta proposta.', 'info');
-      abrirModalDepositoCarteira(dados.valorFaltanteBase || 500, () => aceitarProposta(projetoId, propostaId));
-      return;
-    }
-
     if (!res.ok) {
       showToast(dados.erro || 'Não foi possível aceitar a proposta.', 'error');
       return;
@@ -3040,7 +3075,7 @@ window.aceitarProposta = async function(projetoId, propostaId) {
       : null;
 
     const chatId = `chat_${projetoId}_${propostaId}`;
-    const msgSistemaAceite = `🎉 Proposta aceita! O valor foi reservado para o projeto no saldo FreeLink e o canal de comunicação entre ${proj.empresa} e ${prop ? prop.usuarioNome : 'Freelancer'} está aberto para o projeto "${proj.titulo}". Após a entrega e aprovação, o repasse será solicitado ao Asaas.`;
+    const msgSistemaAceite = `🎉 Proposta aceita! O pagamento será combinado diretamente. Abram o Resumo do Acordo neste chat para registrar escopo, valor, prazo e modalidade.`;
 
     if (prop) {
       const outroEmail = resolverEmailUsuario({ email: prop.usuarioEmail, id: prop.usuarioId, nome: prop.usuarioNome });
@@ -3644,6 +3679,155 @@ async function buscarMensagensChatServidor(chatId) {
   } catch (e) {}
 }
 
+function garantirCartaoAcordoChat(chatBox) {
+  let card = chatBox.querySelector('#chatAgreementCard');
+  if (!card) {
+    card = document.createElement('section');
+    card.id = 'chatAgreementCard';
+    card.className = 'chat-agreement-card';
+    const messages = chatBox.querySelector('#chatMessagesContainer');
+    if (messages) chatBox.insertBefore(card, messages);
+  }
+  return card;
+}
+
+function formatarValorAcordo(valor) {
+  const numero = Number(valor || 0);
+  return Number.isFinite(numero) ? numero.toFixed(2) : '0.00';
+}
+
+async function carregarAcordoChat(projetoId) {
+  const chatBox = document.getElementById('freelink-chat-box');
+  const card = chatBox ? garantirCartaoAcordoChat(chatBox) : null;
+  if (!card) return;
+  if (!projetoId) {
+    card.hidden = true;
+    card.replaceChildren();
+    return;
+  }
+  card.hidden = false;
+  card.innerHTML = '<p>Carregando resumo do acordo...</p>';
+  const token = localStorage.getItem('freelink_token');
+  if (!token) {
+    card.textContent = 'Entre novamente para consultar o acordo.';
+    return;
+  }
+  try {
+    const response = await fetch(`/api/projetos/${encodeURIComponent(projetoId)}/acordo`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      card.textContent = response.status === 404
+        ? 'O resumo do acordo ficará disponível quando uma proposta for aceita.'
+        : (data.erro || 'Não foi possível carregar o acordo.');
+      return;
+    }
+    if (!window.chatAtivo || String(window.chatAtivo.projetoId) !== String(projetoId)) return;
+
+    const acordo = data.acordo;
+    const usuario = getCurrentUser() || {};
+    const meuId = Number(usuario.dbId || String(usuario.id || '').replace(/^db_/, ''));
+    const souCriador = meuId === Number(acordo.criador_id);
+    const souFreelancer = meuId === Number(acordo.freelancer_id);
+    const confirmadoPorMim = souCriador ? acordo.confirmado_criador_em : acordo.confirmado_freelancer_em;
+    const confirmadoOutro = souCriador ? acordo.confirmado_freelancer_em : acordo.confirmado_criador_em;
+    const podeConfirmarExecucao = souCriador
+      ? !acordo.confirmado_execucao_criador_em
+      : !acordo.confirmado_execucao_freelancer_em;
+    const modalidade = acordo.modalidade === 'presencial' ? 'presencial' : 'digital';
+    const etapasHtml = (data.etapas || []).map(etapa => `
+      <li><strong>${escapeHtml(String(etapa.etapa).replace(/_/g, ' '))}</strong> · ${escapeHtml(etapa.usuario_nome || 'FreeLink')}
+        <small>${escapeHtml(etapa.descricao || '')} — ${escapeHtml(new Date(etapa.criado_em).toLocaleString('pt-BR'))}</small>
+      </li>`).join('');
+    const acoesEtapa = acordo.status === 'ATIVO'
+      ? '<button type="button" class="btn-accept-proposal" data-acordo-acao="iniciar">Iniciar execução</button>'
+      : acordo.status === 'EM_EXECUCAO' && modalidade === 'digital' && souFreelancer
+        ? '<label class="chat-agreement-note">Registro de entrega<textarea id="acordo-entrega-nota" required maxlength="3000" placeholder="Descreva a entrega realizada"></textarea></label><button type="button" class="btn-accept-proposal" data-acordo-acao="registrar_entrega">Registrar entrega</button>'
+        : acordo.status === 'ENTREGA_REGISTRADA' && modalidade === 'digital' && souCriador
+          ? '<button type="button" class="btn-accept-proposal" data-acordo-acao="confirmar_entrega">Confirmar entrega e concluir</button>'
+          : acordo.status === 'EM_EXECUCAO' && modalidade === 'presencial' && podeConfirmarExecucao
+            ? '<button type="button" class="btn-accept-proposal" data-acordo-acao="confirmar_execucao">Confirmar execução no local</button>'
+            : '';
+
+    card.innerHTML = `
+      <div class="chat-agreement-heading">
+        <strong><i class="fa-solid fa-handshake"></i> Resumo do Acordo</strong>
+        <span>${escapeHtml(String(acordo.status).replace(/_/g, ' '))}</span>
+      </div>
+      <form id="chatAgreementForm" class="chat-agreement-form">
+        <label>Escopo<textarea name="escopo" required maxlength="10000">${escapeHtml(acordo.escopo || '')}</textarea></label>
+        <div class="chat-agreement-fields">
+          <label>Valor combinado (R$)<input name="valor" type="number" min="0.01" step="0.01" required value="${formatarValorAcordo(acordo.valor_acordado)}"></label>
+          <label>Prazo/data<input name="prazo" maxlength="160" required value="${escapeHtml(acordo.prazo || '')}"></label>
+          <label>Modalidade<select name="modalidade"><option value="digital" ${modalidade === 'digital' ? 'selected' : ''}>Digital</option><option value="presencial" ${modalidade === 'presencial' ? 'selected' : ''}>Presencial</option></select></label>
+        </div>
+        <p>${escapeHtml(souCriador ? 'Você' : 'Contratante')}: ${acordo.confirmado_criador_em ? 'confirmou' : 'aguardando'} · Freelancer: ${acordo.confirmado_freelancer_em ? 'confirmou' : 'aguardando'}</p>
+        <button type="submit" class="social-btn">Salvar resumo</button>
+        ${acordo.status === 'AGUARDANDO_CONFIRMACOES' && !confirmadoPorMim ? '<button type="button" class="btn-accept-proposal" data-acordo-acao="confirmar">Confirmar este acordo</button>' : ''}
+        ${acoesEtapa}
+        <p class="chat-agreement-payment-note">O pagamento é combinado e realizado diretamente entre as partes. O FreeLink não custodia valores.</p>
+      </form>
+      <details class="chat-agreement-history"><summary>Histórico de etapas (${(data.etapas || []).length})</summary><ol>${etapasHtml || '<li>Nenhuma etapa registrada.</li>'}</ol></details>`;
+
+    const agreementForm = card.querySelector('#chatAgreementForm');
+    agreementForm.addEventListener('submit', async event => {
+      event.preventDefault();
+      await enviarAcaoAcordoChat(projetoId, 'editar', {
+        escopo: agreementForm.elements.escopo.value,
+        valor: agreementForm.elements.valor.value,
+        prazo: agreementForm.elements.prazo.value,
+        modalidade: agreementForm.elements.modalidade.value
+      });
+    });
+    card.querySelectorAll('[data-acordo-acao]').forEach(button => {
+      button.addEventListener('click', async () => {
+        const acao = button.dataset.acordoAcao;
+        const payload = acao === 'registrar_entrega'
+          ? { acao, descricao: card.querySelector('#acordo-entrega-nota').value.trim() }
+          : { acao };
+        await enviarAcaoAcordoChat(projetoId, acao, payload);
+      });
+    });
+  } catch (erro) {
+    console.error('Erro ao carregar resumo do acordo:', erro);
+    card.textContent = 'Erro de conexão ao carregar o resumo do acordo.';
+  }
+}
+
+async function enviarAcaoAcordoChat(projetoId, acao, payload) {
+  const token = localStorage.getItem('freelink_token');
+  if (!token) {
+    showToast('Sua sessão expirou. Entre novamente.', 'error');
+    return;
+  }
+  const endpoint = acao === 'editar'
+    ? `/api/projetos/${encodeURIComponent(projetoId)}/acordo`
+    : acao === 'confirmar'
+      ? `/api/projetos/${encodeURIComponent(projetoId)}/acordo/confirmar`
+      : `/api/projetos/${encodeURIComponent(projetoId)}/acordo/etapas`;
+  try {
+    const response = await fetch(endpoint, {
+      method: acao === 'editar' ? 'PUT' : 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(payload)
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      showToast(data.erro || 'Não foi possível atualizar o acordo.', 'error');
+      return;
+    }
+    showToast(acao === 'editar' && data.exigeNovaConfirmacao
+      ? 'Resumo alterado. As duas partes precisam confirmar novamente.'
+      : 'Acordo atualizado.', 'success');
+    await carregarAcordoChat(projetoId);
+    if (data.acordo && data.acordo.status === 'CONCLUIDO') await sincronizarProjetosComServidor();
+  } catch (erro) {
+    console.error('Erro ao atualizar o acordo:', erro);
+    showToast('Falha de conexão ao atualizar o acordo.', 'error');
+  }
+}
+
 async function abrirSalaChat({ chatId, titulo, outroNome, outroEmail, projetoId, propostaId, mensagemSistema, mensagemBot }) {
   const usuarioLogado = getCurrentUser();
   if (!usuarioLogado) {
@@ -3670,6 +3854,7 @@ async function abrirSalaChat({ chatId, titulo, outroNome, outroEmail, projetoId,
     respostaParaId: null,
     editarMensagemId: null
   };
+  void carregarAcordoChat(projetoId);
   window.cancelarAcaoMensagemChat();
   const campoMensagem = document.getElementById('chatInputMessage');
   if (campoMensagem) campoMensagem.value = '';

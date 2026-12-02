@@ -375,7 +375,7 @@
                 </div>
                 <strong>${money(item.valorAcordado)}</strong>
               </article>`).join('')}`
-          : '<p style="font-size:13px;color:var(--text-muted);">Seus pagamentos liberados e projetos em custódia aparecerão aqui.</p>';
+          : '<p style="font-size:13px;color:var(--text-muted);">Ainda não há movimentações registradas.</p>';
       }
     } catch (error) {
       allFields.forEach(item => setStatus(item.status, error.message, true));
@@ -496,23 +496,9 @@
     if (!select) return;
     const selected = new URLSearchParams(window.location.search).get('projetoId') || select.value;
     select.innerHTML = '<option value="">Nenhum projeto específico</option>' + supportProjects.map(project =>
-      `<option value="${escapeText(project.id)}" data-custody-status="${escapeText(project.custodiaStatus || '')}">${escapeText(project.titulo || `Projeto ${project.id}`)}</option>`
+      `<option value="${escapeText(project.id)}">${escapeText(project.titulo || `Projeto ${project.id}`)}</option>`
     ).join('');
     if (selected && supportProjects.some(project => String(project.id) === String(selected))) select.value = selected;
-    updateDisputeVisibility();
-    if (!select.dataset.disputeListenerBound) {
-      select.addEventListener('change', updateDisputeVisibility);
-      select.dataset.disputeListenerBound = 'true';
-    }
-  }
-
-  function updateDisputeVisibility() {
-    const row = document.getElementById('suporte-disputa-row');
-    const select = document.getElementById('suporte-projeto');
-    if (!row || !select) return;
-    const option = select.options[select.selectedIndex];
-    const status = option ? String(option.dataset.custodyStatus || '').toUpperCase() : '';
-    row.style.display = select.value && ['EM_CUSTODIA', 'ENTREGUE', 'EM_DISPUTA'].includes(status) ? 'flex' : 'none';
   }
 
   async function loadProofImages(container) {
@@ -573,8 +559,6 @@
         ${supportAdmin && !isResolved ? `<form id="support-resolve-form" class="login-form" style="border-top:1px solid var(--border-color);padding-top:16px;margin-top:18px;">
           <label class="input-group"><span>Nota da mediação</span><div class="input-wrapper"><textarea id="support-resolution-text" rows="2" placeholder="Registre a decisão do FreeLink..." style="width:100%;border:0;outline:0;background:transparent;color:var(--text-color);font:inherit;resize:vertical;"></textarea></div></label>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            ${ticket.projetoId ? '<button type="button" class="settings-button settings-button-primary" data-resolution="LIBERAR_FREELANCER">Liberar pagamento ao freelancer</button><button type="button" class="settings-button settings-button-secondary" data-resolution="ESTORNAR_EMPRESA">Estornar à empresa</button>' : ''}
-            ${ticket.projetoId && data.custodia && ['FALHOU', 'RECONCILIAR'].includes(String(data.custodia.repasseStatus || '').toUpperCase()) ? '<button type="button" class="settings-button settings-button-secondary" data-resolution="REENVIAR_REPASSE">Autorizar nova tentativa de repasse</button>' : ''}
             <button type="button" class="settings-button settings-button-secondary" data-resolution="ENCERRAR">Encerrar chamado</button>
           </div>
         </form>` : ''}
@@ -622,14 +606,7 @@
     container.querySelectorAll('[data-resolution]').forEach(button => {
       button.addEventListener('click', async () => {
         const action = button.dataset.resolution;
-        const promptText = action === 'LIBERAR_FREELANCER'
-          ? 'Confirmar a decisão de liberar o valor ao freelancer?'
-          : (action === 'ESTORNAR_EMPRESA'
-            ? 'Confirmar o estorno do valor à empresa?'
-            : (action === 'REENVIAR_REPASSE'
-              ? 'Verifique primeiro no painel Asaas que a tentativa anterior falhou ou não foi criada. Só então autorize um novo envio. Continuar?'
-              : 'Encerrar este chamado?'));
-        if (!window.confirm(promptText)) return;
+        if (!window.confirm('Encerrar este chamado?')) return;
         container.querySelectorAll('[data-resolution]').forEach(item => { item.disabled = true; });
         try {
           const note = (container.querySelector('#support-resolution-text') || {}).value || '';
@@ -637,7 +614,7 @@
             method: 'POST',
             body: { acao: action, resolucao: note.trim() }
           });
-          showToast(result.mensagem || 'Decisão de mediação registrada.', 'success');
+          showToast(result.mensagem || 'Chamado encerrado.', 'success');
           await loadSupportList(ticketId);
           await openSupportTicket(ticketId);
         } catch (error) {

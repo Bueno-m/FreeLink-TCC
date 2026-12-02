@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS USUARIO (
     senha VARCHAR(255), -- Senha pode ser nula para contas Google
     telefone CHAR(11),
     cpf CHAR(11) UNIQUE,
+    cnpj CHAR(14) UNIQUE,
     data_nasc DATE,
     tipo_usuario VARCHAR(20) NOT NULL CHECK (tipo_usuario IN ('CLIENTE', 'FREELANCER')),
     avaliacao_media DECIMAL(3,2) DEFAULT 0.00,
@@ -168,6 +169,35 @@ CREATE TABLE IF NOT EXISTS CHAT_MENSAGEM_OCULTA (
     ocultada_em TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id_usuario, id_mensagem)
 );
+
+CREATE TABLE IF NOT EXISTS ACORDO_PROJETO (
+    projeto_id VARCHAR(80) PRIMARY KEY REFERENCES PLATAFORMA_PROJETO(id) ON DELETE CASCADE,
+    criador_id INT NOT NULL REFERENCES USUARIO(id_usuario),
+    freelancer_id INT NOT NULL REFERENCES USUARIO(id_usuario),
+    escopo TEXT NOT NULL,
+    valor_acordado DECIMAL(12,2) NOT NULL CHECK (valor_acordado > 0),
+    prazo VARCHAR(160) NOT NULL,
+    modalidade VARCHAR(12) NOT NULL CHECK (modalidade IN ('digital', 'presencial')),
+    confirmado_criador_em TIMESTAMPTZ,
+    confirmado_freelancer_em TIMESTAMPTZ,
+    confirmado_execucao_criador_em TIMESTAMPTZ,
+    confirmado_execucao_freelancer_em TIMESTAMPTZ,
+    status VARCHAR(32) NOT NULL DEFAULT 'AGUARDANDO_CONFIRMACOES'
+        CHECK (status IN ('AGUARDANDO_CONFIRMACOES', 'ATIVO', 'EM_EXECUCAO', 'ENTREGA_REGISTRADA', 'CONCLUIDO')),
+    criado_em TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    atualizado_em TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS ACORDO_ETAPA (
+    id_etapa SERIAL PRIMARY KEY,
+    projeto_id VARCHAR(80) NOT NULL REFERENCES ACORDO_PROJETO(projeto_id) ON DELETE CASCADE,
+    usuario_id INT REFERENCES USUARIO(id_usuario) ON DELETE SET NULL,
+    etapa VARCHAR(40) NOT NULL,
+    descricao TEXT,
+    criado_em TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_acordo_etapa_projeto ON ACORDO_ETAPA (projeto_id, id_etapa);
 
 -- ====================================================================
 -- CARTEIRA DIGITAL, TAXA 20%, CUSTODIA (REGRA 7 DIAS), DADOS BANCARIOS,

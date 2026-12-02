@@ -114,6 +114,37 @@
   color: var(--text-muted);
 }
 
+.password-input-wrapper {
+  gap: 8px;
+}
+
+.password-input-wrapper input {
+  min-width: 0;
+}
+
+.password-toggle {
+  flex: 0 0 auto;
+  padding: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.password-toggle:hover,
+.password-toggle:focus-visible {
+  color: var(--primary-color);
+}
+
+.account-type-card {
+  color: var(--text-color);
+  font: inherit;
+}
+
+.input-group[hidden] {
+  display: none !important;
+}
+
 .form-row {
   display: grid;
   grid-template-columns: 1fr 1fr;

@@ -142,6 +142,18 @@ app.get('/', (req, res) => {
     res.sendFile(path.join(__dirname, 'html', 'index.html'));
 });
 
+app.use((req, res, next) => {
+    const rota = String(req.path || '');
+    if (rota.startsWith('/api/carteira') || rota.startsWith('/api/webhooks') ||
+        rota.startsWith('/api/freelancer/dados-bancarios') ||
+        /^\/api\/projetos\/[^/]+\/(entregar|aprovar-entrega)$/.test(rota)) {
+        return res.status(410).json({
+            erro: 'Carteira e custódia foram desativadas. Pagamentos e etapas do acordo são tratados diretamente entre as partes.'
+        });
+    }
+    return next();
+});
+
 // Rota de exemplo: Buscar todos os serviços disponíveis
 app.get('/api/servicos', async (req, res) => {
     try {
@@ -315,35 +327,7 @@ app.post('/api/auth/google', async (req, res) => {
             }
         });
     } else {
-        // Usuário ainda não existe no banco: cadastra automaticamente como FREELANCER (padrão para Google)
-        const tipo = ['CLIENTE', 'FREELANCER'].includes(tipo_usuario) ? tipo_usuario : 'FREELANCER';
-
-        const sqlCadastro = `
-            INSERT INTO USUARIO (google_id, nome, email, foto_perfil, tipo_usuario) 
-            VALUES ($1, $2, $3, $4, $5)
-            RETURNING id_usuario
-        `;
-
-        try {
-            const resultadoInsert = await db.query(sqlCadastro, [payload.sub, payload.name, payload.email, payload.picture, tipo]);
-            const idUsuario = resultadoInsert.rows[0].id_usuario;
-            res.json({
-                mensagem: 'Conta conectada via Google!',
-                novo_usuario: true,
-                token: gerarTokenSessao(idUsuario),
-                usuario: {
-                    id: idUsuario,
-                    nome: payload.name,
-                    email: payload.email,
-                    tipo_usuario: tipo,
-                    foto_perfil: payload.picture || '',
-                    perfil: {}
-                }
-            });
-        } catch (erroInsert) {
-            console.error('Erro ao cadastrar via Google:', erroInsert.message);
-            return res.status(500).json({ erro: 'Erro ao cadastrar: ' + erroInsert.message });
-        }
+        return res.status(404).json({ erro: 'Crie sua conta pelo formulário para informar e validar CPF ou CNPJ.' });
     }
 });
 
@@ -493,6 +477,31 @@ app.post('/api/auth/redefinir-senha', limitarTentativasRedefinicao, async (req, 
     }
 });
 
+function validarCpfDocumento(valor) {
+    const cpf = String(valor || '').replace(/\D/g, '');
+    if (cpf.length !== 11 || /^(\d)\1{10}$/.test(cpf)) return false;
+    for (let digito = 9; digito < 11; digito++) {
+        let soma = 0;
+        for (let i = 0; i < digito; i++) soma += Number(cpf[i]) * (digito + 1 - i);
+        if (((soma * 10) % 11) % 10 !== Number(cpf[digito])) return false;
+    }
+    return true;
+}
+
+function validarCnpjDocumento(valor) {
+    const cnpj = String(valor || '').replace(/\D/g, '');
+    if (cnpj.length !== 14 || /^(\d)\1{13}$/.test(cnpj)) return false;
+    const calcularDigito = tamanho => {
+        const pesos = tamanho === 12
+            ? [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
+            : [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+        const soma = pesos.reduce((total, peso, i) => total + Number(cnpj[i]) * peso, 0);
+        const resto = soma % 11;
+        return resto < 2 ? 0 : 11 - resto;
+    };
+    return calcularDigito(12) === Number(cnpj[12]) && calcularDigito(13) === Number(cnpj[13]);
+}
+
 // Rota para Cadastro com E-mail e Senha (Freelancer e Contratante/Empresa)
 app.post('/api/auth/registro', async (req, res) => {
     const { nome, email, senha, tipo, perfil } = req.body || {};
@@ -507,15 +516,32 @@ app.post('/api/auth/registro', async (req, res) => {
     const dadosPerfil = (perfil && typeof perfil === 'object' && !Array.isArray(perfil)) ? Object.assign({}, perfil) : {};
     ['id', 'senha', 'email', 'googleId', 'tipo', 'dbId'].forEach(k => delete dadosPerfil[k]);
 
-    const telefoneDigitos = String(dadosPerfil.telefone || '').replace(/\D/g, '').slice(0, 11) || null;
+    const telefoneDigitos = String(dadosPerfil.telefone || '').replace(/\D/g, '').slice(0, 11);
     const cpfDigitos = tipoBanco === 'FREELANCER'
-        ? (String(dadosPerfil.cpf || '').replace(/\D/g, '').slice(0, 11) || null)
+        ? String(dadosPerfil.cpf || '').replace(/\D/g, '')
         : null;
-    const dataNasc = (dadosPerfil.dataNascimento || dadosPerfil.dataFundacao || '').slice(0, 10) || null;
-    const bio = dadosPerfil.bio || dadosPerfil.sobreEmpresa || null;
-    const linkPortfolio = (dadosPerfil.portfolioLink || dadosPerfil.site || '').slice(0, 255) || null;
+    const cnpjDigitos = tipoBanco === 'CLIENTE'
+        ? String(dadosPerfil.cnpj || dadosPerfil.documento || '').replace(/\D/g, '')
+        : null;
+    if (telefoneDigitos.length < 10 || !String(dadosPerfil.cidade || dadosPerfil.localizacao || '').trim()) {
+        return res.status(400).json({ erro: 'Telefone/WhatsApp e cidade/região válidos são obrigatórios.' });
+    }
+    if (tipoBanco === 'FREELANCER' && !validarCpfDocumento(cpfDigitos)) {
+        return res.status(400).json({ erro: 'CPF inválido.' });
+    }
+    if (tipoBanco === 'CLIENTE' && !validarCnpjDocumento(cnpjDigitos)) {
+        return res.status(400).json({ erro: 'CNPJ inválido.' });
+    }
+    if (tipoBanco === 'CLIENTE') {
+        dadosPerfil.cnpj = cnpjDigitos;
+        dadosPerfil.razaoSocial = nomeLimpo;
+        dadosPerfil.empresa = nomeLimpo;
+    }
+    const bio = null;
+    const linkPortfolio = null;
 
     try {
+        await inicializacaoTabelasExtra;
         const { rows: existentes } = await db.query('SELECT id_usuario FROM USUARIO WHERE email = $1', [emailLimpo]);
         if (existentes.length > 0) {
             return res.status(409).json({ erro: 'Este e-mail já está cadastrado no FreeLink!' });
@@ -523,7 +549,7 @@ app.post('/api/auth/registro', async (req, res) => {
 
         const senhaHash = hashSenha(senha);
         const sqlInsert = `
-            INSERT INTO USUARIO (nome, email, senha, telefone, cpf, data_nasc, tipo_usuario, biografia, link_portfolio, perfil_json)
+            INSERT INTO USUARIO (nome, email, senha, telefone, cpf, cnpj, tipo_usuario, biografia, link_portfolio, perfil_json)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
             RETURNING id_usuario
         `;
@@ -533,7 +559,7 @@ app.post('/api/auth/registro', async (req, res) => {
             senhaHash,
             telefoneDigitos,
             cpfDigitos,
-            dataNasc,
+            cnpjDigitos,
             tipoBanco,
             bio,
             linkPortfolio,
@@ -559,7 +585,7 @@ app.post('/api/auth/registro', async (req, res) => {
     } catch (erro) {
         console.error('Erro ao cadastrar usuário:', erro.message);
         if (erro.code === '23505') {
-            return res.status(409).json({ erro: 'E-mail ou CPF já cadastrado no sistema.' });
+            return res.status(409).json({ erro: 'E-mail, CPF ou CNPJ já cadastrado no sistema.' });
         }
         return res.status(500).json({ erro: 'Erro ao cadastrar usuário no banco de dados.' });
     }
@@ -1114,11 +1140,6 @@ async function processarRepassesPendentes() {
     }
 }
 
-setInterval(() => {
-    processarLiberacoesAutomaticas();
-    processarRepassesPendentes();
-}, 60 * 1000);
-
 function formatarCustodiaParaFront(c) {
     if (!c) return null;
     return {
@@ -1383,7 +1404,6 @@ function usuarioPodeVerProjetoConcluido(projeto, usuario, custodia) {
 app.get('/api/projetos', autenticarOpcional, async (req, res) => {
     try {
         await inicializacaoTabelasExtra;
-        await processarLiberacoesAutomaticas();
         const [projRes, custRes, userAtual] = await Promise.all([
             db.query('SELECT dados_json, criador_id FROM PLATAFORMA_PROJETO ORDER BY criado_em DESC, id DESC'),
             db.query('SELECT * FROM CUSTODIA_PROJETO'),
@@ -1413,7 +1433,6 @@ app.get('/api/projetos', autenticarOpcional, async (req, res) => {
 app.get('/api/projetos/:id', autenticarOpcional, async (req, res) => {
     try {
         await inicializacaoTabelasExtra;
-        await processarLiberacoesAutomaticas();
         const idProjeto = String(req.params.id);
         const [{ rows }, { rows: rowsCust }, userAtual] = await Promise.all([
             db.query('SELECT dados_json, criador_id FROM PLATAFORMA_PROJETO WHERE id = $1', [idProjeto]),
@@ -1451,11 +1470,6 @@ app.post('/api/projetos', autenticar, async (req, res) => {
             await client.query('ROLLBACK');
             return res.status(401).json({ erro: 'Usuário inválido.' });
         }
-        if (usuario.tipo_usuario !== 'CLIENTE') {
-            await client.query('ROLLBACK');
-            return res.status(403).json({ erro: 'Apenas contas do tipo empresa podem publicar projetos.' });
-        }
-
         const idProjeto = String(projeto.id).slice(0, 80);
         const { rows: existentes } = await client.query(
             'SELECT id, criador_id, dados_json FROM PLATAFORMA_PROJETO WHERE id = $1 FOR UPDATE',
@@ -1472,56 +1486,6 @@ app.post('/api/projetos', autenticar, async (req, res) => {
             await client.query('ROLLBACK');
             return res.status(400).json({ erro: 'Informe um orçamento válido maior que zero para publicar o projeto.' });
         }
-
-        await garantirCarteiraEmpresa(usuario.id_usuario, client);
-        const { rows: rowsCart } = await client.query(
-            'SELECT * FROM CARTEIRA_EMPRESA WHERE id_usuario = $1 FOR UPDATE',
-            [usuario.id_usuario]
-        );
-        const carteira = rowsCart[0];
-        const saldoDisponivel = Number(carteira.saldo_disponivel || 0);
-
-        if (saldoDisponivel < valorBase) {
-            const faltante = paymentGateway.arredondarMoeda(valorBase - saldoDisponivel);
-            const calc = paymentGateway.calcularValoresAporte(faltante);
-            await client.query('ROLLBACK');
-            return res.status(402).json({
-                erro: `Saldo insuficiente na carteira digital. Você precisa de R$ ${valorBase.toFixed(2).replace('.', ',')} disponíveis (saldo atual: R$ ${saldoDisponivel.toFixed(2).replace('.', ',')}).`,
-                codigo: 'SALDO_INSUFICIENTE',
-                valorNecessario: valorBase,
-                saldoDisponivel,
-                valorFaltanteBase: faltante,
-                aporteSugerido: calc
-            });
-        }
-
-        await client.query(
-            `UPDATE CARTEIRA_EMPRESA
-             SET saldo_disponivel = saldo_disponivel - $1,
-                 saldo_retido = saldo_retido + $1,
-                 atualizado_em = CURRENT_TIMESTAMP
-             WHERE id_usuario = $2`,
-            [valorBase, usuario.id_usuario]
-        );
-
-        await client.query(
-            `INSERT INTO CARTEIRA_TRANSACAO
-             (id_usuario, projeto_id, tipo, meio_pagamento, valor_base, taxa_plataforma, valor_total, status, detalhes_json)
-             VALUES ($1, $2, 'RETENCAO_PROJETO', 'CARTEIRA_INTERNA', $3, 0, $3, 'CONCLUIDA', $4)`,
-            [
-                usuario.id_usuario,
-                idProjeto,
-                valorBase,
-                JSON.stringify({ tituloProjeto: String(projeto.titulo) })
-            ]
-        );
-
-        await client.query(
-            `INSERT INTO CUSTODIA_PROJETO
-             (projeto_id, empresa_id, valor_orcamento_retido, valor_acordado, status)
-             VALUES ($1, $2, $3, $3, 'ORCAMENTO_RETIDO')`,
-            [idProjeto, usuario.id_usuario, valorBase]
-        );
 
         const perfilUsuario = lerPerfil(usuario.perfil_json);
         const nomeEmpresa = perfilUsuario.empresa || perfilUsuario.nome || usuario.nome;
@@ -1542,14 +1506,7 @@ app.post('/api/projetos', autenticar, async (req, res) => {
             propostas: 0,
             listaPropostas: [],
             dataPublicacao: 'Publicado recentemente',
-            descricao: String(projeto.descricao).trim(),
-            custodia: {
-                projetoId: idProjeto,
-                empresaId: usuario.id_usuario,
-                valorOrcamentoRetido: valorBase,
-                valorAcordado: valorBase,
-                status: 'ORCAMENTO_RETIDO'
-            }
+            descricao: String(projeto.descricao).trim()
         };
 
         await client.query(
@@ -1597,31 +1554,14 @@ app.delete('/api/projetos/:id', autenticar, async (req, res) => {
             'SELECT * FROM CUSTODIA_PROJETO WHERE projeto_id = $1 FOR UPDATE',
             [idProjeto]
         );
-        if (rowsCust.length && rowsCust[0].status === 'ORCAMENTO_RETIDO') {
-            const valorEstorno = paymentGateway.arredondarMoeda(rowsCust[0].valor_orcamento_retido || 0);
-            if (valorEstorno > 0) {
-                await garantirCarteiraEmpresa(req.idUsuario, client);
-                await client.query(
-                    `UPDATE CARTEIRA_EMPRESA
-                     SET saldo_retido = GREATEST(0, saldo_retido - $1),
-                         saldo_disponivel = saldo_disponivel + $1,
-                         atualizado_em = CURRENT_TIMESTAMP
-                     WHERE id_usuario = $2`,
-                    [valorEstorno, req.idUsuario]
-                );
-                await client.query(
-                    `INSERT INTO CARTEIRA_TRANSACAO
-                     (id_usuario, projeto_id, tipo, meio_pagamento, valor_base, taxa_plataforma, valor_total, status, detalhes_json)
-                     VALUES ($1, $2, 'ESTORNO_PROJETO', 'CARTEIRA_INTERNA', $3, 0, $3, 'CONCLUIDA', $4)`,
-                    [req.idUsuario, idProjeto, valorEstorno, JSON.stringify({ motivo: 'Exclusão de projeto aberto' })]
-                );
-            }
-            await client.query("UPDATE CUSTODIA_PROJETO SET status = 'ESTORNADO', atualizado_em = CURRENT_TIMESTAMP WHERE projeto_id = $1", [idProjeto]);
+        if (rowsCust.length) {
+            await client.query('ROLLBACK');
+            return res.status(410).json({ erro: 'Este projeto possui registro financeiro legado. Procure o suporte antes de qualquer alteração.' });
         }
 
         await client.query('DELETE FROM PLATAFORMA_PROJETO WHERE id = $1', [idProjeto]);
         await client.query('COMMIT');
-        return res.json({ mensagem: 'Projeto excluído com sucesso e valor base devolvido à carteira.' });
+        return res.json({ mensagem: 'Projeto excluído com sucesso.' });
     } catch (erro) {
         await client.query('ROLLBACK').catch(() => {});
         return res.status(500).json({ erro: 'Erro ao excluir projeto' });
@@ -1655,11 +1595,6 @@ app.post('/api/projetos/:id/propostas', autenticar, async (req, res) => {
             await client.query('ROLLBACK');
             return res.status(401).json({ erro: 'Usuário inválido.' });
         }
-        if (usuario.tipo_usuario !== 'FREELANCER') {
-            await client.query('ROLLBACK');
-            return res.status(403).json({ erro: 'Apenas contas de freelancer podem enviar propostas.' });
-        }
-
         const { rows } = await client.query('SELECT dados_json, criador_id FROM PLATAFORMA_PROJETO WHERE id = $1 FOR UPDATE', [idProjeto]);
         if (!rows.length) {
             await client.query('ROLLBACK');
@@ -1742,9 +1677,9 @@ app.post('/api/projetos/:id/propostas/:propostaId/aceitar', autenticar, async (r
         await client.query('BEGIN');
 
         const usuario = await carregarUsuarioReq(req.idUsuario, client);
-        if (!usuario || usuario.tipo_usuario !== 'CLIENTE') {
+        if (!usuario) {
             await client.query('ROLLBACK');
-            return res.status(403).json({ erro: 'Apenas a empresa contratante pode aceitar propostas.' });
+            return res.status(401).json({ erro: 'Usuário inválido.' });
         }
 
         const { rows } = await client.query('SELECT dados_json, criador_id FROM PLATAFORMA_PROJETO WHERE id = $1 FOR UPDATE', [idProjeto]);
@@ -1778,86 +1713,16 @@ app.post('/api/projetos/:id/propostas/:propostaId/aceitar', autenticar, async (r
             return res.status(400).json({ erro: 'Valor da proposta inválido.' });
         }
 
-        const { rows: rowsCust } = await client.query('SELECT * FROM CUSTODIA_PROJETO WHERE projeto_id = $1 FOR UPDATE', [idProjeto]);
-        const custAtual = rowsCust[0] || null;
-        const valorRetidoAnterior = custAtual ? paymentGateway.arredondarMoeda(custAtual.valor_orcamento_retido || 0) : 0;
-        const delta = paymentGateway.arredondarMoeda(valorAcordado - valorRetidoAnterior);
-
-        await garantirCarteiraEmpresa(usuario.id_usuario, client);
-        const { rows: rowsCart } = await client.query('SELECT * FROM CARTEIRA_EMPRESA WHERE id_usuario = $1 FOR UPDATE', [usuario.id_usuario]);
-        const saldoDisponivel = Number(rowsCart[0].saldo_disponivel || 0);
-
-        if (delta > 0) {
-            if (saldoDisponivel < delta) {
-                const faltante = paymentGateway.arredondarMoeda(delta - saldoDisponivel);
-                await client.query('ROLLBACK');
-                return res.status(402).json({
-                    erro: `Saldo insuficiente na carteira para garantir esta proposta (necessário adicional de R$ ${delta.toFixed(2).replace('.', ',')}).`,
-                    codigo: 'SALDO_INSUFICIENTE',
-                    valorFaltanteBase: faltante,
-                    aporteSugerido: paymentGateway.calcularValoresAporte(faltante)
-                });
-            }
-            await client.query(
-                `UPDATE CARTEIRA_EMPRESA
-                 SET saldo_disponivel = saldo_disponivel - $1,
-                     saldo_retido = saldo_retido + $1,
-                     atualizado_em = CURRENT_TIMESTAMP
-                 WHERE id_usuario = $2`,
-                [delta, usuario.id_usuario]
-            );
-            await client.query(
-                `INSERT INTO CARTEIRA_TRANSACAO
-                 (id_usuario, projeto_id, tipo, meio_pagamento, valor_base, taxa_plataforma, valor_total, status, detalhes_json)
-                 VALUES ($1, $2, $3, 'CARTEIRA_INTERNA', $4, 0, $4, 'CONCLUIDA', $5)`,
-                [
-                    usuario.id_usuario,
-                    idProjeto,
-                    valorRetidoAnterior > 0 ? 'AJUSTE_PROJETO_ADICIONAL' : 'RETENCAO_PROJETO',
-                    delta,
-                    JSON.stringify({ propostaId: idProposta, freelancer: prop.usuarioNome })
-                ]
-            );
-        } else if (delta < 0) {
-            const retorno = Math.abs(delta);
-            await client.query(
-                `UPDATE CARTEIRA_EMPRESA
-                 SET saldo_retido = GREATEST(0, saldo_retido - $1),
-                     saldo_disponivel = saldo_disponivel + $1,
-                     atualizado_em = CURRENT_TIMESTAMP
-                 WHERE id_usuario = $2`,
-                [retorno, usuario.id_usuario]
-            );
-            await client.query(
-                `INSERT INTO CARTEIRA_TRANSACAO
-                 (id_usuario, projeto_id, tipo, meio_pagamento, valor_base, taxa_plataforma, valor_total, status, detalhes_json)
-                 VALUES ($1, $2, 'AJUSTE_PROJETO_RETORNO', 'CARTEIRA_INTERNA', $3, 0, $3, 'CONCLUIDA', $4)`,
-                [usuario.id_usuario, idProjeto, retorno, JSON.stringify({ propostaId: idProposta })]
-            );
-        }
-
         // Resolve ID numérico do freelancer no banco
         let freelancerDbId = normalizarIdNum(prop.usuarioId);
         if (!freelancerDbId && prop.usuarioEmail) {
             const { rows: rowsFree } = await client.query('SELECT id_usuario FROM USUARIO WHERE LOWER(email) = LOWER($1)', [prop.usuarioEmail]);
             if (rowsFree.length) freelancerDbId = rowsFree[0].id_usuario;
         }
-
-        const { rows: rowsNovaCust } = await client.query(
-            `INSERT INTO CUSTODIA_PROJETO
-             (projeto_id, empresa_id, freelancer_id, proposta_id, valor_orcamento_retido, valor_acordado, status)
-             VALUES ($1, $2, $3, $4, $5, $5, 'EM_CUSTODIA')
-             ON CONFLICT (projeto_id) DO UPDATE SET
-                 empresa_id = EXCLUDED.empresa_id,
-                 freelancer_id = EXCLUDED.freelancer_id,
-                 proposta_id = EXCLUDED.proposta_id,
-                 valor_orcamento_retido = EXCLUDED.valor_orcamento_retido,
-                 valor_acordado = EXCLUDED.valor_acordado,
-                 status = 'EM_CUSTODIA',
-                 atualizado_em = CURRENT_TIMESTAMP
-             RETURNING *`,
-            [idProjeto, usuario.id_usuario, freelancerDbId, idProposta, valorAcordado]
-        );
+        if (!freelancerDbId) {
+            await client.query('ROLLBACK');
+            return res.status(409).json({ erro: 'Não foi possível identificar a conta do freelancer desta proposta.' });
+        }
 
         lista.forEach(p => {
             if (String(p.id) === idProposta) {
@@ -1874,8 +1739,32 @@ app.post('/api/projetos/:id/propostas/:propostaId/aceitar', autenticar, async (r
         projeto.freelancerContratadoEmail = prop.usuarioEmail || '';
         projeto.propostaAceitaId = prop.id;
         projeto.entregaStatus = 'EM_EXECUCAO';
-        projeto.pagamentoStatus = 'EM_CUSTODIA';
-        projeto.custodia = formatarCustodiaParaFront(rowsNovaCust[0]);
+        projeto.pagamentoStatus = 'DIRETO_ENTRE_AS_PARTES';
+        const modalidadeAcordo = String(projeto.modalidade || '').toLowerCase() === 'presencial' ? 'presencial' : 'digital';
+        await client.query(
+            `INSERT INTO ACORDO_PROJETO
+             (projeto_id, criador_id, freelancer_id, escopo, valor_acordado, prazo, modalidade)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)
+             ON CONFLICT (projeto_id) DO UPDATE SET
+                 criador_id = EXCLUDED.criador_id,
+                 freelancer_id = EXCLUDED.freelancer_id,
+                 escopo = EXCLUDED.escopo,
+                 valor_acordado = EXCLUDED.valor_acordado,
+                 prazo = EXCLUDED.prazo,
+                 modalidade = EXCLUDED.modalidade,
+                 confirmado_criador_em = NULL,
+                 confirmado_freelancer_em = NULL,
+                 confirmado_execucao_criador_em = NULL,
+                 confirmado_execucao_freelancer_em = NULL,
+                 status = 'AGUARDANDO_CONFIRMACOES',
+                 atualizado_em = CURRENT_TIMESTAMP`,
+            [idProjeto, usuario.id_usuario, freelancerDbId, String(projeto.descricao || '').trim(), valorAcordado, String(prop.prazo || projeto.prazo || '').trim(), modalidadeAcordo]
+        );
+        await client.query(
+            `INSERT INTO ACORDO_ETAPA (projeto_id, usuario_id, etapa, descricao)
+             VALUES ($1, $2, 'PROPOSTA_ACEITA', 'Proposta aceita; aguardando confirmação mútua do resumo do acordo.')`,
+            [idProjeto, usuario.id_usuario]
+        );
 
         await client.query(
             'UPDATE PLATAFORMA_PROJETO SET dados_json = $1, criador_id = COALESCE(criador_id, $2), atualizado_em = CURRENT_TIMESTAMP WHERE id = $3',
@@ -1883,11 +1772,231 @@ app.post('/api/projetos/:id/propostas/:propostaId/aceitar', autenticar, async (r
         );
 
         await client.query('COMMIT');
-        return res.json({ mensagem: 'Proposta aceita e valor reservado para o projeto no saldo FreeLink.', projeto });
+        return res.json({ mensagem: 'Proposta aceita. O pagamento será combinado diretamente entre as partes.', projeto });
     } catch (erro) {
         await client.query('ROLLBACK').catch(() => {});
         console.error('Erro ao aceitar proposta:', erro.message);
         return res.status(500).json({ erro: 'Erro ao aceitar proposta.' });
+    } finally {
+        client.release();
+    }
+});
+
+app.get('/api/projetos/:id/acordo', autenticar, async (req, res) => {
+    try {
+        await inicializacaoTabelasExtra;
+        const { rows } = await db.query(
+            `SELECT a.*, c.nome AS criador_nome, f.nome AS freelancer_nome
+             FROM ACORDO_PROJETO a
+             JOIN USUARIO c ON c.id_usuario = a.criador_id
+             JOIN USUARIO f ON f.id_usuario = a.freelancer_id
+             WHERE a.projeto_id = $1`,
+            [String(req.params.id)]
+        );
+        if (!rows.length) return res.status(404).json({ erro: 'Este projeto ainda não tem um acordo.' });
+        const acordo = rows[0];
+        if (![acordo.criador_id, acordo.freelancer_id].includes(Number(req.idUsuario))) {
+            return res.status(403).json({ erro: 'Você não participa deste acordo.' });
+        }
+        const { rows: etapas } = await db.query(
+            `SELECT e.etapa, e.descricao, e.criado_em, u.nome AS usuario_nome
+             FROM ACORDO_ETAPA e LEFT JOIN USUARIO u ON u.id_usuario = e.usuario_id
+             WHERE e.projeto_id = $1 ORDER BY e.id_etapa`,
+            [String(req.params.id)]
+        );
+        return res.json({ acordo, etapas });
+    } catch (erro) {
+        console.error('Erro ao carregar acordo:', erro.message);
+        return res.status(500).json({ erro: 'Erro ao carregar o acordo.' });
+    }
+});
+
+app.put('/api/projetos/:id/acordo', autenticar, async (req, res) => {
+    const projetoId = String(req.params.id);
+    const escopo = String((req.body || {}).escopo || '').trim();
+    const valor = lerValorProposta((req.body || {}).valor);
+    const prazo = String((req.body || {}).prazo || '').trim();
+    const modalidade = String((req.body || {}).modalidade || '').toLowerCase();
+    if (!escopo || escopo.length > 10000 || valor === null || valor <= 0 || !prazo || prazo.length > 160 || !['digital', 'presencial'].includes(modalidade)) {
+        return res.status(400).json({ erro: 'Informe escopo, valor positivo, prazo e modalidade digital ou presencial.' });
+    }
+
+    const client = await db.connect();
+    try {
+        await inicializacaoTabelasExtra;
+        await client.query('BEGIN');
+        const { rows } = await client.query('SELECT * FROM ACORDO_PROJETO WHERE projeto_id = $1 FOR UPDATE', [projetoId]);
+        if (!rows.length) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ erro: 'Este projeto ainda não tem um acordo.' });
+        }
+        const atual = rows[0];
+        if (![Number(atual.criador_id), Number(atual.freelancer_id)].includes(Number(req.idUsuario))) {
+            await client.query('ROLLBACK');
+            return res.status(403).json({ erro: 'Você não participa deste acordo.' });
+        }
+        if (atual.status === 'CONCLUIDO') {
+            await client.query('ROLLBACK');
+            return res.status(409).json({ erro: 'Um acordo concluído não pode ser alterado.' });
+        }
+        const mudou = atual.escopo !== escopo || Number(atual.valor_acordado) !== valor ||
+            atual.prazo !== prazo || atual.modalidade !== modalidade;
+        if (mudou) {
+            await client.query(
+                `UPDATE ACORDO_PROJETO SET escopo = $2, valor_acordado = $3, prazo = $4, modalidade = $5,
+                    confirmado_criador_em = NULL, confirmado_freelancer_em = NULL,
+                    confirmado_execucao_criador_em = NULL, confirmado_execucao_freelancer_em = NULL,
+                    status = 'AGUARDANDO_CONFIRMACOES', atualizado_em = CURRENT_TIMESTAMP
+                 WHERE projeto_id = $1`,
+                [projetoId, escopo, valor, prazo, modalidade]
+            );
+            await client.query(
+                `INSERT INTO ACORDO_ETAPA (projeto_id, usuario_id, etapa, descricao)
+                 VALUES ($1, $2, 'ACORDO_ALTERADO', 'Resumo alterado; ambas as partes precisam confirmar novamente.')`,
+                [projetoId, req.idUsuario]
+            );
+        }
+        const { rows: atualizado } = await client.query('SELECT * FROM ACORDO_PROJETO WHERE projeto_id = $1', [projetoId]);
+        await client.query('COMMIT');
+        return res.json({ acordo: atualizado[0], exigeNovaConfirmacao: mudou });
+    } catch (erro) {
+        await client.query('ROLLBACK').catch(() => {});
+        console.error('Erro ao atualizar acordo:', erro.message);
+        return res.status(500).json({ erro: 'Erro ao atualizar o acordo.' });
+    } finally {
+        client.release();
+    }
+});
+
+app.post('/api/projetos/:id/acordo/confirmar', autenticar, async (req, res) => {
+    const projetoId = String(req.params.id);
+    const client = await db.connect();
+    try {
+        await inicializacaoTabelasExtra;
+        await client.query('BEGIN');
+        const { rows } = await client.query('SELECT * FROM ACORDO_PROJETO WHERE projeto_id = $1 FOR UPDATE', [projetoId]);
+        if (!rows.length) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ erro: 'Este projeto ainda não tem um acordo.' });
+        }
+        const atual = rows[0];
+        const uid = Number(req.idUsuario);
+        if (![Number(atual.criador_id), Number(atual.freelancer_id)].includes(uid)) {
+            await client.query('ROLLBACK');
+            return res.status(403).json({ erro: 'Você não participa deste acordo.' });
+        }
+        if (atual.status === 'CONCLUIDO') {
+            await client.query('ROLLBACK');
+            return res.status(409).json({ erro: 'Este acordo já foi concluído.' });
+        }
+        const coluna = uid === Number(atual.criador_id) ? 'confirmado_criador_em' : 'confirmado_freelancer_em';
+        const confirmacaoContratante = uid === Number(atual.criador_id) ? true : Boolean(atual.confirmado_criador_em);
+        const confirmacaoFreelancer = uid === Number(atual.freelancer_id) ? true : Boolean(atual.confirmado_freelancer_em);
+        const status = confirmacaoContratante && confirmacaoFreelancer ? 'ATIVO' : 'AGUARDANDO_CONFIRMACOES';
+        const { rows: atualizado } = await client.query(
+            `UPDATE ACORDO_PROJETO SET ${coluna} = COALESCE(${coluna}, CURRENT_TIMESTAMP),
+                status = $2, atualizado_em = CURRENT_TIMESTAMP
+             WHERE projeto_id = $1 RETURNING *`,
+            [projetoId, status]
+        );
+        await client.query(
+            `INSERT INTO ACORDO_ETAPA (projeto_id, usuario_id, etapa, descricao)
+             VALUES ($1, $2, 'ACORDO_CONFIRMADO', $3)`,
+            [projetoId, req.idUsuario, status === 'ATIVO' ? 'Confirmação mútua concluída.' : 'Uma das partes confirmou o acordo.']
+        );
+        await client.query('COMMIT');
+        return res.json({ acordo: atualizado[0] });
+    } catch (erro) {
+        await client.query('ROLLBACK').catch(() => {});
+        console.error('Erro ao confirmar acordo:', erro.message);
+        return res.status(500).json({ erro: 'Erro ao confirmar o acordo.' });
+    } finally {
+        client.release();
+    }
+});
+
+app.post('/api/projetos/:id/acordo/etapas', autenticar, async (req, res) => {
+    const projetoId = String(req.params.id);
+    const acao = String((req.body || {}).acao || '');
+    const descricao = String((req.body || {}).descricao || '').trim().slice(0, 3000);
+    const client = await db.connect();
+    try {
+        await inicializacaoTabelasExtra;
+        await client.query('BEGIN');
+        const { rows } = await client.query('SELECT * FROM ACORDO_PROJETO WHERE projeto_id = $1 FOR UPDATE', [projetoId]);
+        if (!rows.length) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ erro: 'Este projeto ainda não tem um acordo.' });
+        }
+        const acordo = rows[0];
+        const uid = Number(req.idUsuario);
+        const ehCriador = uid === Number(acordo.criador_id);
+        const ehFreelancer = uid === Number(acordo.freelancer_id);
+        if (!ehCriador && !ehFreelancer) {
+            await client.query('ROLLBACK');
+            return res.status(403).json({ erro: 'Você não participa deste acordo.' });
+        }
+        if (acordo.status === 'CONCLUIDO') {
+            await client.query('ROLLBACK');
+            return res.status(409).json({ erro: 'Este acordo já foi concluído.' });
+        }
+        if (acao === 'iniciar') {
+            if (acordo.status !== 'ATIVO') {
+                await client.query('ROLLBACK');
+                return res.status(409).json({ erro: 'As duas partes precisam confirmar o acordo antes do início.' });
+            }
+            await client.query(`UPDATE ACORDO_PROJETO SET status = 'EM_EXECUCAO', atualizado_em = CURRENT_TIMESTAMP WHERE projeto_id = $1`, [projetoId]);
+        } else if (acao === 'registrar_entrega') {
+            if (acordo.modalidade !== 'digital' || !ehFreelancer || acordo.status !== 'EM_EXECUCAO' || !descricao) {
+                await client.query('ROLLBACK');
+                return res.status(409).json({ erro: 'Somente o freelancer pode registrar uma entrega descrita em um acordo digital em execução.' });
+            }
+            await client.query(`UPDATE ACORDO_PROJETO SET status = 'ENTREGA_REGISTRADA', atualizado_em = CURRENT_TIMESTAMP WHERE projeto_id = $1`, [projetoId]);
+        } else if (acao === 'confirmar_entrega') {
+            if (acordo.modalidade !== 'digital' || !ehCriador || acordo.status !== 'ENTREGA_REGISTRADA') {
+                await client.query('ROLLBACK');
+                return res.status(409).json({ erro: 'A entrega digital só pode ser confirmada pelo contratante após o registro do freelancer.' });
+            }
+            await client.query(`UPDATE ACORDO_PROJETO SET status = 'CONCLUIDO', atualizado_em = CURRENT_TIMESTAMP WHERE projeto_id = $1`, [projetoId]);
+        } else if (acao === 'confirmar_execucao') {
+            if (acordo.modalidade !== 'presencial' || acordo.status !== 'EM_EXECUCAO') {
+                await client.query('ROLLBACK');
+                return res.status(409).json({ erro: 'A confirmação no local exige um acordo presencial em execução.' });
+            }
+            const coluna = ehCriador ? 'confirmado_execucao_criador_em' : 'confirmado_execucao_freelancer_em';
+            const outroConfirmou = ehCriador ? Boolean(acordo.confirmado_execucao_freelancer_em) : Boolean(acordo.confirmado_execucao_criador_em);
+            const novoStatus = outroConfirmou ? 'CONCLUIDO' : 'EM_EXECUCAO';
+            await client.query(
+                `UPDATE ACORDO_PROJETO SET ${coluna} = COALESCE(${coluna}, CURRENT_TIMESTAMP),
+                    status = $2, atualizado_em = CURRENT_TIMESTAMP WHERE projeto_id = $1`,
+                [projetoId, novoStatus]
+            );
+        } else {
+            await client.query('ROLLBACK');
+            return res.status(400).json({ erro: 'Ação de etapa inválida.' });
+        }
+
+        await client.query(
+            `INSERT INTO ACORDO_ETAPA (projeto_id, usuario_id, etapa, descricao) VALUES ($1, $2, $3, $4)`,
+            [projetoId, uid, acao.toUpperCase(), descricao || null]
+        );
+        const { rows: projetoRows } = await client.query('SELECT dados_json FROM PLATAFORMA_PROJETO WHERE id = $1 FOR UPDATE', [projetoId]);
+        if (projetoRows.length) {
+            const projeto = lerPerfil(projetoRows[0].dados_json);
+            const { rows: acordoAtualizado } = await client.query('SELECT status FROM ACORDO_PROJETO WHERE projeto_id = $1', [projetoId]);
+            if (acordoAtualizado[0].status === 'CONCLUIDO') {
+                projeto.statusContratacao = 'concluido';
+                projeto.entregaStatus = 'CONCLUIDO';
+                await client.query('UPDATE PLATAFORMA_PROJETO SET dados_json = $1, atualizado_em = CURRENT_TIMESTAMP WHERE id = $2', [JSON.stringify(projeto), projetoId]);
+            }
+        }
+        const { rows: atualizado } = await client.query('SELECT * FROM ACORDO_PROJETO WHERE projeto_id = $1', [projetoId]);
+        await client.query('COMMIT');
+        return res.json({ acordo: atualizado[0] });
+    } catch (erro) {
+        await client.query('ROLLBACK').catch(() => {});
+        console.error('Erro ao registrar etapa do acordo:', erro.message);
+        return res.status(500).json({ erro: 'Erro ao registrar etapa do acordo.' });
     } finally {
         client.release();
     }
@@ -3253,7 +3362,7 @@ app.post('/api/suporte/chamados/:id/resolver', autenticar, async (req, res) => {
     const idChamado = Number(req.params.id);
     if (!Number.isSafeInteger(idChamado) || idChamado < 1) return res.status(400).json({ erro: 'Chamado inválido.' });
     const { acao, resolucao } = req.body || {};
-    const acoesPermitidas = ['ENCERRAR', 'LIBERAR_FREELANCER', 'ESTORNAR_EMPRESA', 'REENVIAR_REPASSE'];
+    const acoesPermitidas = ['ENCERRAR'];
     const resolucaoTxt = String(resolucao || '').trim();
     if (!acoesPermitidas.includes(String(acao || ''))) {
         return res.status(400).json({ erro: 'Informe uma decisão de mediação válida.' });
@@ -3392,47 +3501,26 @@ app.post('/api/suporte/chamados/:id/resolver', autenticar, async (req, res) => {
                     await client.query('UPDATE PLATAFORMA_PROJETO SET dados_json = $1, atualizado_em = CURRENT_TIMESTAMP WHERE id = $2', [JSON.stringify(p), String(chamado.projeto_id)]);
                 }
             }
-        } else if (chamado.projeto_id && acao === 'ENCERRAR') {
-            const { rows: rowsCust } = await client.query(
-                'SELECT status FROM CUSTODIA_PROJETO WHERE projeto_id = $1 FOR UPDATE',
-                [String(chamado.projeto_id)]
-            );
-            if (rowsCust.length && rowsCust[0].status === 'EM_DISPUTA') {
-                await client.query('ROLLBACK');
-                return res.status(409).json({ erro: 'A disputa precisa ser resolvida com liberação ou estorno antes de encerrar o chamado.' });
-            }
         }
 
-        const statusChamado = repasseAguardandoConfirmacao || repasseReenviado ? 'EM_ANALISE' : 'RESOLVIDO';
-        const resolucaoChamado = repasseAguardandoConfirmacao || repasseReenviado
-            ? null
-            : (resolucaoTxt || 'Resolvido pela equipe FreeLink.');
+        const statusChamado = 'RESOLVIDO';
+        const resolucaoChamado = resolucaoTxt || 'Chamado encerrado pela equipe FreeLink.';
         await client.query(
             `UPDATE SUPORTE_CHAMADO
              SET status = $2, resolucao = $3, atualizado_em = CURRENT_TIMESTAMP
              WHERE id_chamado = $1`,
             [idChamado, statusChamado, resolucaoChamado]
         );
-        if (resolucaoTxt || repasseAguardandoConfirmacao || repasseReenviado) {
-            const mensagemSuporte = repasseAguardandoConfirmacao
-                ? `Decisão da mediação registrada. O repasse Pix está aguardando confirmação do Asaas.${resolucaoTxt ? ` ${resolucaoTxt}` : ''}`
-                : (repasseReenviado
-                    ? `A moderação verificou a transferência anterior no Asaas e autorizou uma nova tentativa.${repasseAuditoria}${resolucaoTxt ? ` ${resolucaoTxt}` : ''}`
-                    : `Resolução oficial: ${resolucaoTxt}`);
+        if (resolucaoTxt) {
             await client.query(
                 `INSERT INTO SUPORTE_MENSAGEM (id_chamado, id_usuario, remetente_nome, remetente_papel, mensagem)
                  VALUES ($1, $2, 'Suporte FreeLink', 'SUPORTE_FREELINK', $3)`,
-                [idChamado, usuario.id_usuario, mensagemSuporte]
+                [idChamado, usuario.id_usuario, `Resolução oficial: ${resolucaoTxt}`]
             );
         }
 
         await client.query('COMMIT');
-        if (repasseReenviado) setImmediate(processarRepassesPendentes);
-        return res.json({
-            mensagem: repasseAguardandoConfirmacao
-                ? 'Decisão registrada. O chamado permanecerá em análise até a confirmação do repasse.'
-                : (repasseReenviado ? 'Nova tentativa autorizada; o repasse será processado.' : 'Chamado resolvido com sucesso!')
-        });
+        return res.json({ mensagem: 'Chamado encerrado com sucesso.' });
     } catch (erro) {
         await client.query('ROLLBACK').catch(() => {});
         console.error('Erro ao resolver chamado:', erro.message);
@@ -3500,6 +3588,34 @@ async function garantirTabelasExtra() {
             atualizado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )`,
         `ALTER TABLE PLATAFORMA_PROJETO ADD COLUMN IF NOT EXISTS criador_id VARCHAR(80)`,
+        `ALTER TABLE USUARIO ADD COLUMN IF NOT EXISTS cnpj CHAR(14)`,
+        `CREATE UNIQUE INDEX IF NOT EXISTS idx_usuario_cnpj_unique ON USUARIO (cnpj) WHERE cnpj IS NOT NULL`,
+        `CREATE TABLE IF NOT EXISTS ACORDO_PROJETO (
+            projeto_id VARCHAR(80) PRIMARY KEY REFERENCES PLATAFORMA_PROJETO(id) ON DELETE CASCADE,
+            criador_id INT NOT NULL REFERENCES USUARIO(id_usuario),
+            freelancer_id INT NOT NULL REFERENCES USUARIO(id_usuario),
+            escopo TEXT NOT NULL,
+            valor_acordado NUMERIC(12,2) NOT NULL CHECK (valor_acordado > 0),
+            prazo VARCHAR(160) NOT NULL,
+            modalidade VARCHAR(12) NOT NULL CHECK (modalidade IN ('digital', 'presencial')),
+            confirmado_criador_em TIMESTAMPTZ,
+            confirmado_freelancer_em TIMESTAMPTZ,
+            confirmado_execucao_criador_em TIMESTAMPTZ,
+            confirmado_execucao_freelancer_em TIMESTAMPTZ,
+            status VARCHAR(32) NOT NULL DEFAULT 'AGUARDANDO_CONFIRMACOES'
+                CHECK (status IN ('AGUARDANDO_CONFIRMACOES', 'ATIVO', 'EM_EXECUCAO', 'ENTREGA_REGISTRADA', 'CONCLUIDO')),
+            criado_em TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            atualizado_em TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )`,
+        `CREATE TABLE IF NOT EXISTS ACORDO_ETAPA (
+            id_etapa SERIAL PRIMARY KEY,
+            projeto_id VARCHAR(80) NOT NULL REFERENCES ACORDO_PROJETO(projeto_id) ON DELETE CASCADE,
+            usuario_id INT REFERENCES USUARIO(id_usuario) ON DELETE SET NULL,
+            etapa VARCHAR(40) NOT NULL,
+            descricao TEXT,
+            criado_em TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_acordo_etapa_projeto ON ACORDO_ETAPA (projeto_id, id_etapa)`,
         `UPDATE PLATAFORMA_PROJETO AS p
             SET criador_id = u.id_usuario::text
             FROM USUARIO AS u

@@ -18,8 +18,7 @@
     </div>
     <nav class="nav-links">
       <a href="index.html">Início</a>
-      <a href="postar-trabalho.html" data-company-only>Postar Projeto</a>
-      <a href="carteira.html" data-company-only>Carteira</a>
+      <a href="postar-trabalho.html">Postar Projeto</a>
       <a href="suporte.html">Suporte</a>
       <a href="perfil.html" class="active">Meu Perfil</a>
       <a href="configuracoes.html">Configurações</a>
@@ -429,21 +428,15 @@
               <dt>Responsável</dt>
               <dd id="companyRepresentative"></dd>
             </div>
-            <div id="companyRoleRow" class="hidden">
-              <dt>Cargo do responsável</dt>
-              <dd id="companyRepresentativeRole"></dd>
-            </div>
             <div id="companyPhoneRow" class="hidden">
-              <dt>Telefone comercial</dt>
+              <dt>Telefone</dt>
               <dd id="companyPhone"></dd>
             </div>
           </dl>
           <button type="button" class="btn-add-section edit-only" onclick="openEditModal(null, 'pane-company')">
             <i class="fa-solid fa-pen"></i> Editar dados da empresa
           </button>
-          <a href="carteira.html" class="btn-add-section edit-only" style="text-decoration: none; margin-top: 10px; justify-content: center;">
-            <i class="fa-solid fa-wallet"></i> Acessar Carteira Digital
-          </a>
+          <p class="register-text">Pagamentos são combinados diretamente entre as partes; o FreeLink não custodia valores.</p>
         </section>
 
         <section class="clean-card hidden" id="companyOnlineCard">
@@ -967,7 +960,7 @@
 
   <!-- SCRIPT PRINCIPAL & CONTROLADOR DO PERFIL -->
   <script src="../js/chat-moderacao.js?v=2"></script>
-  <script src="../js/main.js?v=24"></script>
+  <script src="../js/main.js?v=25"></script>
   <script src="../js/carteira-suporte.js?v=1"></script>
   <script>
     // ====================================================================
