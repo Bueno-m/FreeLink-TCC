@@ -5,7 +5,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>FreeLink - Encontre Freelancers e Projetos Incríveis</title>
-  <link rel="stylesheet" href="../css/Style.css?v=14">
+  <link rel="stylesheet" href="../css/Style.css?v=15">
   <!-- Ícones do FontAwesome -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 </head>
@@ -396,7 +396,13 @@
             <i class="fa-solid fa-briefcase"></i> Todos os Projetos
           </button>
           <button type="button" id="tab-meus-projetos" class="tab-btn">
-            <i class="fa-solid fa-user-check"></i> Meus Projetos (<span id="contagem-meus-projetos">0</span>)
+            <i class="fa-solid fa-bullhorn"></i> Projetos que postei (<span id="contagem-meus-projetos">0</span>)
+          </button>
+          <button type="button" id="tab-minhas-candidaturas" class="tab-btn">
+            <i class="fa-solid fa-paper-plane"></i> Trabalhos que me candidatei
+          </button>
+          <button type="button" id="tab-historico-projetos" class="tab-btn">
+            <i class="fa-solid fa-clock-rotate-left"></i> Histórico
           </button>
           <button type="button" id="tab-resultados-busca" class="tab-btn" style="display: none;">
             <i class="fa-solid fa-magnifying-glass"></i> Resultados da Busca
@@ -414,8 +420,41 @@
           <!-- Renderizado dinamicamente via JS -->
         </div>
       </div>
+      <div id="container-gestao-projetos" class="project-management-list" hidden aria-live="polite"></div>
 
     </section>
+
+    <div id="modal-portfolio-projeto" class="project-modal-overlay" hidden>
+      <form id="form-portfolio-projeto" class="project-modal-card" role="dialog" aria-modal="true" aria-labelledby="portfolio-modal-title">
+        <button type="button" class="project-modal-close" id="fechar-modal-portfolio" aria-label="Fechar">&times;</button>
+        <h2 id="portfolio-modal-title">Adicionar ao Portfólio</h2>
+        <p>Este trabalho concluído ficará visível no seu perfil público.</p>
+        <input type="hidden" name="projeto_id">
+        <label>Título
+          <input type="text" name="titulo" maxlength="200" required>
+        </label>
+        <label>Resumo / descrição
+          <textarea name="descricao" rows="4" maxlength="10000" required></textarea>
+        </label>
+        <label>Modalidade
+          <select name="modalidade" required>
+            <option value="digital">Digital</option>
+            <option value="presencial">Presencial</option>
+          </select>
+        </label>
+        <label>Link (opcional)
+          <input type="url" name="link" maxlength="500" placeholder="https://">
+        </label>
+        <label>Observação (opcional)
+          <textarea name="observacao" rows="2" maxlength="2000"></textarea>
+        </label>
+        <p class="project-modal-error" role="alert"></p>
+        <div class="project-modal-actions">
+          <button type="button" class="btn-cancel-portfolio" id="cancelar-modal-portfolio">Cancelar</button>
+          <button type="submit" class="btn-save-portfolio">Salvar no Portfólio</button>
+        </div>
+      </form>
+    </div>
 
   </main>
 
@@ -475,7 +514,7 @@
 
   <!-- Script principal do projeto -->
   <script src="../js/chat-moderacao.js?v=2"></script>
-  <script src="../js/main.js?v=26"></script>
+  <script src="../js/main.js?v=27"></script>
   <script>
     (async function carregarMetricas() {
       const set = (id, texto) => { const el = document.getElementById(id); if (el) el.textContent = texto; };

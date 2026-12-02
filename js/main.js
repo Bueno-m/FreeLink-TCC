@@ -408,8 +408,17 @@ async function sincronizarProjetosComServidor() {
       const inputBusca = document.getElementById('search-input');
       const selCat = document.getElementById('search-category');
       const tabMeus = document.getElementById('tab-meus-projetos');
-      const apenasMeus = Boolean(tabMeus && tabMeus.classList.contains('active'));
-      renderizarTrabalhos(inputBusca ? inputBusca.value.trim() : '', selCat ? selCat.value : '', apenasMeus);
+      const tabCandidaturas = document.getElementById('tab-minhas-candidaturas');
+      const tabHistorico = document.getElementById('tab-historico-projetos');
+      if (tabMeus && tabMeus.classList.contains('active')) {
+        void carregarGestaoProjetos('publicados');
+      } else if (tabCandidaturas && tabCandidaturas.classList.contains('active')) {
+        void carregarGestaoProjetos('candidaturas');
+      } else if (tabHistorico && tabHistorico.classList.contains('active')) {
+        void carregarGestaoProjetos('historico');
+      } else {
+        renderizarTrabalhos(inputBusca ? inputBusca.value.trim() : '', selCat ? selCat.value : '', false);
+      }
     }
     if (document.getElementById('detalhe-conteudo')) {
       carregarDetalhesProjeto();
@@ -1296,7 +1305,7 @@ function renderizarTrabalhos(termoBusca = '', categoriaFiltro = '', apenasMeusPr
           <span><i class="fa-regular fa-clock"></i> ${escapeHtml(trabalho.prazo || 'A combinar')}</span>
           <span><i class="fa-regular fa-folder"></i> ${escapeHtml(trabalho.categoria)}</span>
         </div>
-        ${mostrarExcluir ? `<button type="button" class="project-delete-button" data-project-delete="${escapeHtml(trabalho.id)}"><i class="fa-regular fa-trash-can"></i> Excluir projeto</button>` : ''}
+        ${mostrarExcluir ? `<button type="button" class="project-delete-button" data-project-delete="${escapeHtml(trabalho.id)}"><i class="fa-regular fa-eye-slash"></i> Ocultar da lista</button>` : ''}
       </div>
     `;
   }).join('');
@@ -1322,18 +1331,214 @@ function projetoPertenceAoUsuario(projeto, usuario) {
   return normalizarId(projeto.criadorId) === normalizarId(usuarioId);
 }
 
+async function carregarGestaoProjetos(visao) {
+  const container = document.getElementById('container-gestao-projetos');
+  if (!container) return;
+  const token = localStorage.getItem('freelink_token');
+  if (!token) {
+    container.innerHTML = '<p>Entre na sua conta para gerenciar projetos e candidaturas.</p>';
+    return;
+  }
+  container.hidden = false;
+  container.innerHTML = '<p>Carregando...</p>';
+
+  try {
+    const response = await fetch(`/api/gestao/projetos?visao=${encodeURIComponent(visao)}`, {
+      headers: { Authorization: 'Bearer ' + token }
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.erro || 'Não foi possível carregar a lista.');
+    if (visao === 'historico') {
+      renderizarHistoricoProjetos(container, data.historico || []);
+      return;
+    }
+
+    const projetos = Array.isArray(data.projetos) ? data.projetos : [];
+    if (visao === 'publicados') {
+      const count = document.getElementById('contagem-meus-projetos');
+      if (count) count.textContent = String(projetos.length);
+    }
+    if (!projetos.length) {
+      const mensagem = visao === 'publicados'
+        ? 'Você ainda não publicou projetos ativos.'
+        : 'Você ainda não se candidatou a projetos ativos.';
+      container.innerHTML = `<p>${escapeHtml(mensagem)}</p>`;
+      return;
+    }
+    container.innerHTML = projetos.map(projeto => {
+      const status = String(projeto.status || projeto.statusContratacao || 'pendente').toLowerCase();
+      const descricao = String(projeto.descricao || '').slice(0, 260);
+      const proposta = projeto.proposta || {};
+      const chatButton = visao === 'candidaturas' && proposta.id
+        ? `<button type="button" class="project-management-primary" data-project-chat="${escapeHtml(projeto.id)}" data-proposal-chat="${escapeHtml(proposta.id)}"><i class="fa-solid fa-comments"></i> Abrir chat</button>`
+        : '';
+      const addPortfolio = status === 'concluido'
+        ? `<button type="button" data-add-portfolio="${escapeHtml(projeto.id)}"><i class="fa-solid fa-folder-plus"></i> Adicionar ao Portfólio</button>`
+        : '';
+      return `
+        <article class="project-management-card">
+          <div class="project-management-copy">
+            <h3>${escapeHtml(projeto.titulo || 'Projeto sem título')}</h3>
+            <span class="project-management-status">${escapeHtml(status.replace(/_/g, ' '))}</span>
+            <p>${escapeHtml(descricao)}${String(projeto.descricao || '').length > 260 ? '...' : ''}</p>
+            ${visao === 'publicados' ? `<p><i class="fa-regular fa-paper-plane"></i> ${Number(projeto.quantidadePropostas) || 0} proposta(s) recebida(s)</p>` : ''}
+            ${visao === 'candidaturas' ? `<p>Sua candidatura: ${escapeHtml(proposta.status || status)}</p>` : ''}
+          </div>
+          <div class="project-management-actions">
+            <a href="detalhes-projeto.html?id=${encodeURIComponent(projeto.id)}"><i class="fa-regular fa-eye"></i> Detalhes</a>
+            ${chatButton}
+            ${addPortfolio}
+            <button type="button" data-hide-project="${escapeHtml(projeto.id)}" data-hide-role="${escapeHtml(visao === 'publicados' ? 'publicado' : 'candidatura')}"><i class="fa-regular fa-eye-slash"></i> Ocultar da lista</button>
+          </div>
+        </article>
+      `;
+    }).join('');
+
+    container.querySelectorAll('[data-project-chat]').forEach(button => {
+      button.addEventListener('click', () => {
+        if (typeof window.abrirChatProjeto === 'function') {
+          window.abrirChatProjeto(button.dataset.projectChat, button.dataset.proposalChat);
+        }
+      });
+    });
+    container.querySelectorAll('[data-hide-project]').forEach(button => {
+      button.addEventListener('click', async () => {
+        const titulo = projetos.find(item => String(item.id) === button.dataset.hideProject)?.titulo || 'este item';
+        if (!window.confirm(`Ocultar "${titulo}" da lista ativa? O item continuará disponível no Histórico.`)) return;
+        try {
+          const result = await fetch(`/api/projetos/${encodeURIComponent(button.dataset.hideProject)}/ocultar`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+            body: JSON.stringify({ papel: button.dataset.hideRole })
+          });
+          const resultData = await result.json();
+          if (!result.ok) throw new Error(resultData.erro || 'Não foi possível ocultar o item.');
+          showToast('Item movido para o histórico.', 'success');
+          await carregarGestaoProjetos(visao);
+        } catch (error) {
+          showToast(error.message || 'Falha ao ocultar o item.', 'error');
+        }
+      });
+    });
+    container.querySelectorAll('[data-add-portfolio]').forEach(button => {
+      button.addEventListener('click', () => abrirModalPortfolioProjeto(
+        projetos.find(item => String(item.id) === button.dataset.addPortfolio)
+      ));
+    });
+  } catch (error) {
+    console.error('Erro ao carregar gestão de projetos:', error);
+    container.innerHTML = `<p role="alert">${escapeHtml(error.message || 'Não foi possível carregar a lista.')}</p>`;
+  }
+}
+
+function renderizarHistoricoProjetos(container, itens) {
+  if (!itens.length) {
+    container.innerHTML = '<p>Seu histórico de projetos e candidaturas está vazio.</p>';
+    return;
+  }
+  container.innerHTML = itens.map(item => {
+    const data = item.ocultoEm ? new Date(item.ocultoEm).toLocaleDateString('pt-BR') : 'Data não disponível';
+    return `
+      <article class="project-management-card">
+        <div class="project-management-copy">
+          <h3>${escapeHtml(item.titulo || 'Projeto sem título')}</h3>
+          <span class="project-management-status">${escapeHtml(item.status || 'sem status')}</span>
+          <p>${escapeHtml(item.papelRotulo || item.papel)} · Movido ao histórico em ${escapeHtml(data)}</p>
+        </div>
+        <div class="project-management-actions">
+          <a href="detalhes-projeto.html?id=${encodeURIComponent(item.id)}"><i class="fa-regular fa-eye"></i> Ver projeto</a>
+          ${String(item.status || '').toLowerCase() === 'concluido'
+            ? `<button type="button" data-add-portfolio="${escapeHtml(item.id)}"><i class="fa-solid fa-folder-plus"></i> Adicionar ao Portfólio</button>`
+            : ''}
+        </div>
+      </article>
+    `;
+  }).join('');
+  container.querySelectorAll('[data-add-portfolio]').forEach(button => {
+    button.addEventListener('click', async () => {
+      const projectId = button.dataset.addPortfolio;
+      try {
+        const token = localStorage.getItem('freelink_token');
+        const headers = token ? { Authorization: 'Bearer ' + token } : {};
+        const response = await fetch(`/api/projetos/${encodeURIComponent(projectId)}`, { headers });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.erro || 'Não foi possível abrir o projeto.');
+        abrirModalPortfolioProjeto(result.projeto);
+      } catch (error) {
+        showToast(error.message || 'Não foi possível abrir o projeto.', 'error');
+      }
+    });
+  });
+}
+
+function abrirModalPortfolioProjeto(projeto) {
+  const modal = document.getElementById('modal-portfolio-projeto');
+  const form = document.getElementById('form-portfolio-projeto');
+  if (!modal || !form || !projeto) return;
+  const set = (name, value) => { form.elements[name].value = value; };
+  const modalidadeFonte = String(projeto.proposta && projeto.proposta.modalidade || projeto.modalidade || '').toLowerCase();
+  set('projeto_id', projeto.id || '');
+  set('titulo', projeto.titulo || '');
+  set('descricao', projeto.descricao || '');
+  set('modalidade', modalidadeFonte.includes('presencial') ? 'presencial' : 'digital');
+  set('link', '');
+  set('observacao', '');
+  form.querySelector('.project-modal-error').textContent = '';
+  modal.hidden = false;
+  form.elements.titulo.focus();
+}
+
+function configurarModalPortfolioProjeto() {
+  const modal = document.getElementById('modal-portfolio-projeto');
+  const form = document.getElementById('form-portfolio-projeto');
+  if (!modal || !form) return;
+  const fechar = () => { modal.hidden = true; };
+  document.getElementById('fechar-modal-portfolio').addEventListener('click', fechar);
+  document.getElementById('cancelar-modal-portfolio').addEventListener('click', fechar);
+  modal.addEventListener('click', event => { if (event.target === modal) fechar(); });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const token = localStorage.getItem('freelink_token');
+    const errorEl = form.querySelector('.project-modal-error');
+    const button = form.querySelector('[type="submit"]');
+    if (!token) {
+      errorEl.textContent = 'Sua sessão expirou. Entre novamente para continuar.';
+      return;
+    }
+    const payload = Object.fromEntries(new FormData(form).entries());
+    button.disabled = true;
+    errorEl.textContent = '';
+    try {
+      const response = await fetch('/api/portfolio', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        body: JSON.stringify(payload)
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.erro || 'Não foi possível salvar no portfólio.');
+      fechar();
+      form.reset();
+      showToast('Trabalho adicionado ao seu portfólio.', 'success');
+    } catch (error) {
+      errorEl.textContent = error.message || 'Não foi possível salvar no portfólio.';
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+
 function abrirModalExclusaoProjeto(projeto) {
   const modal = document.createElement('div');
   modal.className = 'confirm-modal-overlay';
   modal.innerHTML = `
     <div class="confirm-modal-card" role="dialog" aria-modal="true" aria-labelledby="confirmar-exclusao-titulo">
       <div class="confirm-modal-icon"><i class="fa-regular fa-trash-can"></i></div>
-      <h3 class="confirm-modal-title" id="confirmar-exclusao-titulo">Excluir projeto?</h3>
-      <p class="confirm-modal-desc">Tem certeza de que deseja excluir “${escapeHtml(projeto.titulo || 'este projeto')}”? Esta ação não pode ser desfeita.</p>
+      <h3 class="confirm-modal-title" id="confirmar-exclusao-titulo">Ocultar projeto?</h3>
+      <p class="confirm-modal-desc">Mover “${escapeHtml(projeto.titulo || 'este projeto')}” para o Histórico? O registro e as propostas serão preservados.</p>
       <p class="project-delete-error" role="alert"></p>
       <div class="confirm-modal-actions">
         <button type="button" class="confirm-modal-btn-cancel">Cancelar</button>
-        <button type="button" class="confirm-modal-btn-confirm">Excluir projeto</button>
+        <button type="button" class="confirm-modal-btn-confirm">Ocultar da lista</button>
       </div>
     </div>
   `;
@@ -1362,15 +1567,16 @@ function abrirModalExclusaoProjeto(projeto) {
     excluindo = true;
     confirmar.disabled = true;
     cancelar.disabled = true;
-    confirmar.textContent = 'Excluindo...';
+    confirmar.textContent = 'Ocultando...';
     erro.textContent = '';
 
     try {
       const token = localStorage.getItem('freelink_token');
-      if (!token) throw new Error('Sua sessão expirou. Entre novamente para excluir o projeto.');
-      const res = await fetch(`/api/projetos/${encodeURIComponent(projeto.id)}`, {
-        method: 'DELETE',
-        headers: { 'Authorization': 'Bearer ' + token }
+      if (!token) throw new Error('Sua sessão expirou. Entre novamente para ocultar o projeto.');
+      const res = await fetch(`/api/projetos/${encodeURIComponent(projeto.id)}/ocultar`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+        body: JSON.stringify({ papel: 'publicado' })
       });
       let dados;
       try {
@@ -1378,20 +1584,19 @@ function abrirModalExclusaoProjeto(projeto) {
       } catch (error) {
         throw new Error('O servidor retornou uma resposta inválida.');
       }
-      if (!res.ok) throw new Error(dados.erro || 'Não foi possível excluir o projeto.');
+      if (!res.ok) throw new Error(dados.erro || 'Não foi possível ocultar o projeto.');
 
-      salvarProjetos(obterProjetos().filter(item => String(item.id) !== String(projeto.id)));
       excluindo = false;
       fechar();
-      renderizarTrabalhos('', '', true);
-      showToast('Projeto excluído com sucesso.', 'success');
+      await carregarGestaoProjetos('publicados');
+      showToast('Projeto movido para o histórico.', 'success');
     } catch (error) {
-      console.error('Não foi possível excluir o projeto:', error);
+      console.error('Não foi possível ocultar o projeto:', error);
       excluindo = false;
-      erro.textContent = error.message || 'Não foi possível excluir o projeto. Tente novamente.';
+      erro.textContent = error.message || 'Não foi possível ocultar o projeto. Tente novamente.';
       confirmar.disabled = false;
       cancelar.disabled = false;
-      confirmar.textContent = 'Excluir projeto';
+      confirmar.textContent = 'Ocultar da lista';
     }
   });
 }
@@ -1403,42 +1608,61 @@ function redirecionarParaDetalhes(id) {
 function configurarAbasTrabalhos() {
   const tabTodos = document.getElementById('tab-todos-trabalhos');
   const tabMeus = document.getElementById('tab-meus-projetos');
+  const tabCandidaturas = document.getElementById('tab-minhas-candidaturas');
+  const tabHistorico = document.getElementById('tab-historico-projetos');
   const tabResultados = document.getElementById('tab-resultados-busca');
 
   const secaoTodos = document.getElementById('container-todos-trabalhos');
+  const secaoGestao = document.getElementById('container-gestao-projetos');
   const secaoResultados = document.getElementById('container-resultados-busca');
+  const abas = [tabTodos, tabMeus, tabCandidaturas, tabHistorico, tabResultados].filter(Boolean);
+
+  const selecionarAba = (abaSelecionada, mostrarGestao) => {
+    abas.forEach(aba => aba.classList.toggle('active', aba === abaSelecionada));
+    if (secaoTodos) secaoTodos.style.display = mostrarGestao ? 'none' : 'block';
+    if (secaoGestao) {
+      secaoGestao.hidden = !mostrarGestao;
+      if (!mostrarGestao) secaoGestao.innerHTML = '';
+    }
+    if (secaoResultados) secaoResultados.style.display = 'none';
+  };
 
   if (tabTodos) {
     tabTodos.addEventListener('click', () => {
-      tabTodos.classList.add('active');
-      if (tabMeus) tabMeus.classList.remove('active');
-      if (tabResultados) tabResultados.classList.remove('active');
-      if (secaoTodos) secaoTodos.style.display = 'block';
-      if (secaoResultados) secaoResultados.style.display = 'none';
+      selecionarAba(tabTodos, false);
       renderizarTrabalhos('', '', false);
     });
   }
 
   if (tabMeus) {
     tabMeus.addEventListener('click', () => {
-      tabMeus.classList.add('active');
-      if (tabTodos) tabTodos.classList.remove('active');
-      if (tabResultados) tabResultados.classList.remove('active');
-      if (secaoTodos) secaoTodos.style.display = 'block';
-      if (secaoResultados) secaoResultados.style.display = 'none';
-      renderizarTrabalhos('', '', true);
+      selecionarAba(tabMeus, true);
+      void carregarGestaoProjetos('publicados');
+    });
+  }
+
+  if (tabCandidaturas) {
+    tabCandidaturas.addEventListener('click', () => {
+      selecionarAba(tabCandidaturas, true);
+      void carregarGestaoProjetos('candidaturas');
+    });
+  }
+
+  if (tabHistorico) {
+    tabHistorico.addEventListener('click', () => {
+      selecionarAba(tabHistorico, true);
+      void carregarGestaoProjetos('historico');
     });
   }
 
   if (tabResultados) {
     tabResultados.addEventListener('click', () => {
-      tabResultados.classList.add('active');
-      if (tabTodos) tabTodos.classList.remove('active');
-      if (tabMeus) tabMeus.classList.remove('active');
+      selecionarAba(tabResultados, false);
       if (secaoTodos) secaoTodos.style.display = 'none';
       if (secaoResultados) secaoResultados.style.display = 'block';
     });
   }
+  configurarModalPortfolioProjeto();
 }
 
 function configurarToggleCategorias() {
@@ -1513,6 +1737,8 @@ function configurarBuscaIndex() {
     desativarFocoBusca();
     if (inputBusca) inputBusca.blur();
     if (selectCategoria) selectCategoria.blur();
+    const tabTodos = document.getElementById('tab-todos-trabalhos');
+    if (tabTodos && !tabTodos.classList.contains('active')) tabTodos.click();
     renderizarTrabalhos(termo, categoria);
 
     const secaoTrabalhos = document.getElementById('secao-trabalhos');

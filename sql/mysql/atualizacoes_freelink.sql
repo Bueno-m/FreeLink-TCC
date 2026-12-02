@@ -1,6 +1,38 @@
 -- MySQL 8.0 migration for the simplified account and direct agreement flow.
 -- Run once after USUARIO and PLATAFORMA_PROJETO exist; an existing CHAT_SALA is reused.
 
+CREATE TABLE IF NOT EXISTS PROJETO_LISTA_OCULTA (
+    usuario_id INT NOT NULL,
+    projeto_id VARCHAR(80) NOT NULL,
+    papel ENUM('publicado', 'candidatura') NOT NULL,
+    oculto_em DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (usuario_id, projeto_id, papel),
+    CONSTRAINT fk_projeto_lista_oculta_usuario FOREIGN KEY (usuario_id)
+        REFERENCES USUARIO (id_usuario) ON DELETE CASCADE,
+    CONSTRAINT fk_projeto_lista_oculta_projeto FOREIGN KEY (projeto_id)
+        REFERENCES PLATAFORMA_PROJETO (id) ON DELETE CASCADE,
+    INDEX idx_projeto_lista_oculta_usuario (usuario_id, oculto_em)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS PORTFOLIO_ITEM (
+    id_portfolio BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    usuario_id INT NOT NULL,
+    projeto_id VARCHAR(80) NULL,
+    titulo VARCHAR(200) NOT NULL,
+    descricao TEXT NOT NULL,
+    modalidade ENUM('digital', 'presencial') NOT NULL,
+    link VARCHAR(500) NULL,
+    observacao TEXT NULL,
+    criado_em DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id_portfolio),
+    UNIQUE KEY uq_portfolio_usuario_projeto (usuario_id, projeto_id),
+    CONSTRAINT fk_portfolio_usuario FOREIGN KEY (usuario_id)
+        REFERENCES USUARIO (id_usuario) ON DELETE CASCADE,
+    CONSTRAINT fk_portfolio_projeto FOREIGN KEY (projeto_id)
+        REFERENCES PLATAFORMA_PROJETO (id) ON DELETE SET NULL,
+    INDEX idx_portfolio_usuario_data (usuario_id, criado_em)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 ALTER TABLE USUARIO
     ADD COLUMN cnpj CHAR(14) NULL,
     ADD COLUMN cidade_regiao VARCHAR(120) NULL,

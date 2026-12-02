@@ -6,6 +6,7 @@ const db = require('./db');
 const { contemTermoExplicito, contemConteudoProibidoChat } = require('./js/chat-moderacao');
 const paymentGateway = require('./services/paymentGateway');
 const { extractHistoricalProjectReviews } = require('./services/historicalReviews');
+const { proposalBelongsToUser } = require('./services/projectManagement');
 const {
     criarTokenRedefinicao,
     validarFormatoTokenRedefinicao,
@@ -1191,6 +1192,17 @@ function formatarCustodiaParaFront(c) {
     };
 }
 
+async function listarPortfolioUsuario(usuarioId) {
+    const { rows } = await db.query(
+        `SELECT id_portfolio, projeto_id, titulo, descricao, modalidade, link, observacao, criado_em
+         FROM PORTFOLIO_ITEM
+         WHERE usuario_id = $1
+         ORDER BY criado_em DESC, id_portfolio DESC`,
+        [usuarioId]
+    );
+    return rows;
+}
+
 // Perfil do usuário logado (salvo no PostgreSQL, coluna USUARIO.perfil_json)
 app.get('/api/perfil', autenticar, async (req, res) => {
     try {
@@ -1202,6 +1214,7 @@ app.get('/api/perfil', autenticar, async (req, res) => {
         if (!r.length) return res.status(404).json({ erro: 'Usuário não encontrado' });
         const u = r[0];
         const perfil = lerPerfil(u.perfil_json);
+        perfil.portfolioItens = await listarPortfolioUsuario(u.id_usuario);
         if (!perfil.nome && u.nome) perfil.nome = u.nome;
         if (!perfil.bio && u.biografia) perfil.bio = u.biografia;
         if (!perfil.portfolioLink && u.link_portfolio) perfil.portfolioLink = u.link_portfolio;
@@ -1231,7 +1244,7 @@ app.put('/api/perfil', autenticar, async (req, res) => {
         return res.status(400).json({ erro: 'Perfil inválido' });
     }
     // Campos de identidade/segurança/avaliações nunca são sobrescritos arbitrariamente pelo cliente
-    ['id', 'senha', 'email', 'googleId', 'dbId', 'tipo', 'tipo_usuario', 'avaliacoes', 'avaliacaoMedia'].forEach(k => delete perfil[k]);
+    ['id', 'senha', 'email', 'googleId', 'dbId', 'tipo', 'tipo_usuario', 'avaliacoes', 'avaliacaoMedia', 'portfolioItens'].forEach(k => delete perfil[k]);
 
     try {
         await inicializacaoTabelasExtra;
@@ -1413,7 +1426,9 @@ app.get('/api/usuarios/perfil', async (req, res) => {
             buscarAvaliacoesPorUsuario(userRow),
             calcularStatsEmpresa(userRow)
         ]);
-        res.json({ usuario: formatarUsuarioPublico(userRow, avaliacoesExtra, statsEmpresa) });
+        const usuario = formatarUsuarioPublico(userRow, avaliacoesExtra, statsEmpresa);
+        usuario.portfolioItens = await listarPortfolioUsuario(userRow.id_usuario);
+        res.json({ usuario });
     } catch (erro) {
         return res.status(500).json({ erro: 'Erro ao buscar perfil' });
     }
@@ -1478,6 +1493,241 @@ app.get('/api/projetos/:id', autenticarOpcional, async (req, res) => {
         return res.json({ projeto: p });
     } catch (erro) {
         return res.status(500).json({ erro: 'Erro ao buscar projeto' });
+    }
+});
+
+app.get('/api/gestao/projetos', autenticar, async (req, res) => {
+    const visao = String(req.query.visao || '');
+    if (!['publicados', 'candidaturas', 'historico'].includes(visao)) {
+        return res.status(400).json({ erro: 'Informe uma visão válida dos projetos.' });
+    }
+
+    try {
+        await inicializacaoTabelasExtra;
+        const usuario = await carregarUsuarioReq(req.idUsuario);
+        if (!usuario) return res.status(401).json({ erro: 'Usuário inválido.' });
+
+        if (visao === 'historico') {
+            const { rows } = await db.query(
+                `SELECT h.projeto_id, h.papel, h.oculto_em, p.dados_json, a.status AS acordo_status
+                 FROM PROJETO_LISTA_OCULTA h
+                 JOIN PLATAFORMA_PROJETO p ON p.id = h.projeto_id
+                 LEFT JOIN ACORDO_PROJETO a ON a.projeto_id = h.projeto_id
+                 WHERE h.usuario_id = $1
+                 ORDER BY h.oculto_em DESC`,
+                [req.idUsuario]
+            );
+            const historico = rows.map(row => {
+                const projeto = lerPerfil(row.dados_json);
+                const proposta = (Array.isArray(projeto.listaPropostas) ? projeto.listaPropostas : [])
+                    .find(item => proposalBelongsToUser(item, usuario));
+                const projetoConcluido = String(row.acordo_status || '').toUpperCase() === 'CONCLUIDO' ||
+                    String(projeto.statusContratacao || '').toLowerCase() === 'concluido';
+                return {
+                    id: row.projeto_id,
+                    titulo: String(projeto.titulo || 'Projeto sem título'),
+                    papel: row.papel,
+                    papelRotulo: row.papel === 'publicado' ? 'Publicado' : 'Candidatura',
+                    status: projetoConcluido
+                        ? 'concluido'
+                        : row.papel === 'candidatura'
+                        ? String(proposta && proposta.status || projeto.statusContratacao || 'pendente')
+                        : String(projeto.statusContratacao || 'aberto'),
+                    ocultoEm: row.oculto_em,
+                    projeto
+                };
+            });
+            return res.json({ historico });
+        }
+
+        const [{ rows: projetosRows }, { rows: ocultos }, { rows: acordosConcluidos }] = await Promise.all([
+            db.query('SELECT id, dados_json, criador_id, criado_em FROM PLATAFORMA_PROJETO ORDER BY criado_em DESC, id DESC'),
+            db.query(
+                'SELECT projeto_id, papel FROM PROJETO_LISTA_OCULTA WHERE usuario_id = $1',
+                [req.idUsuario]
+            ),
+            db.query("SELECT projeto_id FROM ACORDO_PROJETO WHERE status = 'CONCLUIDO'")
+        ]);
+        const ocultosSet = new Set(ocultos.map(row => `${row.projeto_id}:${row.papel}`));
+        const acordosConcluidosSet = new Set(acordosConcluidos.map(row => String(row.projeto_id)));
+        const projetos = [];
+        for (const row of projetosRows) {
+            const projeto = lerPerfil(row.dados_json);
+            if (!projeto || !projeto.id) continue;
+            if (!projeto.criadorId && row.criador_id) projeto.criadorId = 'db_' + row.criador_id;
+            const propostas = Array.isArray(projeto.listaPropostas) ? projeto.listaPropostas : [];
+            const eDono = String(row.criador_id || '') === String(req.idUsuario) ||
+                usuarioEhDonoProjeto(projeto, usuario);
+            const statusProjeto = acordosConcluidosSet.has(String(row.id))
+                ? 'concluido'
+                : String(projeto.statusContratacao || 'aberto');
+            const propostasUsuario = propostas.filter(item => item && (
+                proposalBelongsToUser(item, usuario)
+            ));
+
+            if (visao === 'publicados' && eDono && !ocultosSet.has(`${row.id}:publicado`)) {
+                projetos.push({
+                    ...projeto,
+                    papel: 'publicado',
+                    status: statusProjeto,
+                    quantidadePropostas: propostas.length,
+                    criadoEm: row.criado_em
+                });
+            } else if (visao === 'candidaturas' && !eDono && propostasUsuario.length &&
+                !ocultosSet.has(`${row.id}:candidatura`)) {
+                const proposta = propostasUsuario[propostasUsuario.length - 1];
+                projetos.push({
+                    ...projeto,
+                    papel: 'candidatura',
+                    status: statusProjeto.toLowerCase() === 'concluido'
+                        ? 'concluido'
+                        : String(proposta.status || 'pendente'),
+                    proposta,
+                    chatId: `chat_${row.id}_${proposta.id}`
+                });
+            }
+        }
+        return res.json({ projetos });
+    } catch (erro) {
+        console.error('Erro ao listar projetos do usuário:', erro.message);
+        return res.status(500).json({ erro: 'Não foi possível carregar seus projetos.' });
+    }
+});
+
+app.post('/api/projetos/:id/ocultar', autenticar, async (req, res) => {
+    const papel = String(req.body && req.body.papel || '');
+    if (!['publicado', 'candidatura'].includes(papel)) {
+        return res.status(400).json({ erro: 'Informe se deseja ocultar uma publicação ou candidatura.' });
+    }
+
+    try {
+        await inicializacaoTabelasExtra;
+        const { rows } = await db.query(
+            'SELECT dados_json, criador_id FROM PLATAFORMA_PROJETO WHERE id = $1',
+            [String(req.params.id)]
+        );
+        if (!rows.length) return res.status(404).json({ erro: 'Projeto não encontrado.' });
+
+        const usuario = await carregarUsuarioReq(req.idUsuario);
+        const projeto = lerPerfil(rows[0].dados_json);
+        if (!usuario) return res.status(401).json({ erro: 'Usuário inválido.' });
+        if (!projeto.criadorId && rows[0].criador_id) projeto.criadorId = 'db_' + rows[0].criador_id;
+        const eDono = String(rows[0].criador_id || '') === String(req.idUsuario) ||
+            usuarioEhDonoProjeto(projeto, usuario);
+        const propostas = Array.isArray(projeto.listaPropostas) ? projeto.listaPropostas : [];
+        const temCandidatura = propostas.some(item => proposalBelongsToUser(item, usuario));
+        if ((papel === 'publicado' && !eDono) || (papel === 'candidatura' && (!temCandidatura || eDono))) {
+            return res.status(403).json({ erro: 'Você não tem permissão para ocultar este item.' });
+        }
+
+        await db.query(
+            `INSERT INTO PROJETO_LISTA_OCULTA (usuario_id, projeto_id, papel)
+             VALUES ($1, $2, $3)
+             ON CONFLICT (usuario_id, projeto_id, papel)
+             DO UPDATE SET oculto_em = CURRENT_TIMESTAMP`,
+            [req.idUsuario, String(req.params.id), papel]
+        );
+        return res.json({ mensagem: 'Item movido para o histórico.' });
+    } catch (erro) {
+        console.error('Erro ao ocultar item da lista:', erro.message);
+        return res.status(500).json({ erro: 'Não foi possível mover o item para o histórico.' });
+    }
+});
+
+app.get('/api/portfolio', autenticarOpcional, async (req, res) => {
+    const rawId = String(req.query.usuario_id || '').trim();
+    const usuarioId = rawId ? Number(rawId.replace(/^(db_|google_)/i, '')) : req.idUsuario;
+    if (!Number.isSafeInteger(usuarioId) || usuarioId < 1) {
+        return res.status(rawId ? 400 : 401).json({ erro: rawId ? 'Identificador de perfil inválido.' : 'Não autenticado.' });
+    }
+    try {
+        await inicializacaoTabelasExtra;
+        return res.json({ itens: await listarPortfolioUsuario(usuarioId) });
+    } catch (erro) {
+        console.error('Erro ao listar portfólio:', erro.message);
+        return res.status(500).json({ erro: 'Não foi possível carregar o portfólio.' });
+    }
+});
+
+app.post('/api/portfolio', autenticar, async (req, res) => {
+    const projetoId = String(req.body && req.body.projeto_id || '').trim();
+    const titulo = String(req.body && req.body.titulo || '').trim();
+    const descricao = String(req.body && req.body.descricao || '').trim();
+    const modalidade = String(req.body && req.body.modalidade || '').trim().toLowerCase();
+    const link = String(req.body && req.body.link || '').trim();
+    const observacao = String(req.body && req.body.observacao || '').trim();
+    if (!projetoId || !titulo || titulo.length > 200 || !descricao || descricao.length > 10000 ||
+        !['digital', 'presencial'].includes(modalidade) || link.length > 500 || observacao.length > 2000) {
+        return res.status(400).json({ erro: 'Revise título, descrição, modalidade e limites dos campos do portfólio.' });
+    }
+    if (link) {
+        try {
+            const url = new URL(link);
+            if (!['http:', 'https:'].includes(url.protocol)) throw new Error('protocolo');
+        } catch (erro) {
+            return res.status(400).json({ erro: 'Informe um link válido iniciado por http:// ou https://.' });
+        }
+    }
+
+    try {
+        await inicializacaoTabelasExtra;
+        const { rows } = await db.query(
+            'SELECT dados_json, criador_id FROM PLATAFORMA_PROJETO WHERE id = $1',
+            [projetoId]
+        );
+        if (!rows.length) return res.status(404).json({ erro: 'Projeto não encontrado.' });
+        const usuario = await carregarUsuarioReq(req.idUsuario);
+        const projeto = lerPerfil(rows[0].dados_json);
+        if (!usuario) return res.status(401).json({ erro: 'Usuário inválido.' });
+        if (!projeto.criadorId && rows[0].criador_id) projeto.criadorId = 'db_' + rows[0].criador_id;
+
+        const { rows: acordoRows } = await db.query(
+            'SELECT status, criador_id, freelancer_id FROM ACORDO_PROJETO WHERE projeto_id = $1',
+            [projetoId]
+        );
+        const concluido = String(projeto.statusContratacao || '').toLowerCase() === 'concluido' ||
+            acordoRows.some(agreement => String(agreement.status).toUpperCase() === 'CONCLUIDO');
+        const eDono = String(rows[0].criador_id || '') === String(req.idUsuario) ||
+            usuarioEhDonoProjeto(projeto, usuario);
+        const freelancerNoAcordo = acordoRows.some(agreement =>
+            String(agreement.status).toUpperCase() === 'CONCLUIDO' &&
+            Number(agreement.freelancer_id) === Number(req.idUsuario)
+        );
+        if (!concluido || (!eDono && !freelancerNoAcordo && !usuarioEhFreelancerProjeto(projeto, usuario))) {
+            return res.status(403).json({ erro: 'Somente os participantes de um projeto concluído podem adicioná-lo ao portfólio.' });
+        }
+
+        const { rows: inseridos } = await db.query(
+            `INSERT INTO PORTFOLIO_ITEM (usuario_id, projeto_id, titulo, descricao, modalidade, link, observacao)
+             VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''))
+             ON CONFLICT (usuario_id, projeto_id) DO NOTHING
+             RETURNING id_portfolio, projeto_id, titulo, descricao, modalidade, link, observacao, criado_em`,
+            [req.idUsuario, projetoId, titulo, descricao, modalidade, link, observacao]
+        );
+        if (!inseridos.length) return res.status(409).json({ erro: 'Este projeto já está no seu portfólio.' });
+        return res.status(201).json({ item: inseridos[0] });
+    } catch (erro) {
+        console.error('Erro ao adicionar trabalho ao portfólio:', erro.message);
+        return res.status(500).json({ erro: 'Não foi possível adicionar o trabalho ao portfólio.' });
+    }
+});
+
+app.delete('/api/portfolio/:id', autenticar, async (req, res) => {
+    const idPortfolio = Number(req.params.id);
+    if (!Number.isSafeInteger(idPortfolio) || idPortfolio < 1) {
+        return res.status(400).json({ erro: 'Item de portfólio inválido.' });
+    }
+    try {
+        await inicializacaoTabelasExtra;
+        const { rowCount } = await db.query(
+            'DELETE FROM PORTFOLIO_ITEM WHERE id_portfolio = $1 AND usuario_id = $2',
+            [idPortfolio, req.idUsuario]
+        );
+        if (!rowCount) return res.status(404).json({ erro: 'Item não encontrado no seu portfólio.' });
+        return res.json({ mensagem: 'Item removido do portfólio.' });
+    } catch (erro) {
+        console.error('Erro ao remover item do portfólio:', erro.message);
+        return res.status(500).json({ erro: 'Não foi possível remover o item do portfólio.' });
     }
 });
 
@@ -1570,25 +1820,18 @@ app.delete('/api/projetos/:id', autenticar, async (req, res) => {
         const proj = lerPerfil(rows[0].dados_json);
         if (String(rows[0].criador_id) !== String(req.idUsuario) && !usuarioEhDonoProjeto(proj, usuario)) {
             await client.query('ROLLBACK');
-            return res.status(403).json({ erro: 'Você não tem permissão para excluir este projeto' });
-        }
-        if (proj.statusContratacao && proj.statusContratacao !== 'aberto') {
-            await client.query('ROLLBACK');
-            return res.status(409).json({ erro: 'Não é possível excluir um projeto que já possui proposta aceita ou foi concluído.' });
+            return res.status(403).json({ erro: 'Você não tem permissão para ocultar este projeto.' });
         }
 
-        const { rows: rowsCust } = await client.query(
-            'SELECT * FROM CUSTODIA_PROJETO WHERE projeto_id = $1 FOR UPDATE',
-            [idProjeto]
+        await client.query(
+            `INSERT INTO PROJETO_LISTA_OCULTA (usuario_id, projeto_id, papel)
+             VALUES ($1, $2, 'publicado')
+             ON CONFLICT (usuario_id, projeto_id, papel)
+             DO UPDATE SET oculto_em = CURRENT_TIMESTAMP`,
+            [req.idUsuario, idProjeto]
         );
-        if (rowsCust.length) {
-            await client.query('ROLLBACK');
-            return res.status(410).json({ erro: 'Este projeto possui registro financeiro legado. Procure o suporte antes de qualquer alteração.' });
-        }
-
-        await client.query('DELETE FROM PLATAFORMA_PROJETO WHERE id = $1', [idProjeto]);
         await client.query('COMMIT');
-        return res.json({ mensagem: 'Projeto excluído com sucesso.' });
+        return res.json({ mensagem: 'Projeto movido para o histórico.' });
     } catch (erro) {
         await client.query('ROLLBACK').catch(() => {});
         return res.status(500).json({ erro: 'Erro ao excluir projeto' });
@@ -4210,7 +4453,30 @@ async function garantirTabelasExtra() {
             token_hash CHAR(64) UNIQUE NOT NULL,
             expira_em TIMESTAMPTZ NOT NULL,
             criado_em TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
-        )`
+        )`,
+        `CREATE TABLE IF NOT EXISTS PROJETO_LISTA_OCULTA (
+            usuario_id INT NOT NULL REFERENCES USUARIO(id_usuario) ON DELETE CASCADE,
+            projeto_id VARCHAR(80) NOT NULL REFERENCES PLATAFORMA_PROJETO(id) ON DELETE CASCADE,
+            papel VARCHAR(16) NOT NULL CHECK (papel IN ('publicado', 'candidatura')),
+            oculto_em TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (usuario_id, projeto_id, papel)
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_projeto_lista_oculta_usuario
+            ON PROJETO_LISTA_OCULTA (usuario_id, oculto_em DESC)`,
+        `CREATE TABLE IF NOT EXISTS PORTFOLIO_ITEM (
+            id_portfolio BIGSERIAL PRIMARY KEY,
+            usuario_id INT NOT NULL REFERENCES USUARIO(id_usuario) ON DELETE CASCADE,
+            projeto_id VARCHAR(80) REFERENCES PLATAFORMA_PROJETO(id) ON DELETE SET NULL,
+            titulo VARCHAR(200) NOT NULL,
+            descricao TEXT NOT NULL,
+            modalidade VARCHAR(12) NOT NULL CHECK (modalidade IN ('digital', 'presencial')),
+            link VARCHAR(500),
+            observacao TEXT,
+            criado_em TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (usuario_id, projeto_id)
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_portfolio_item_usuario
+            ON PORTFOLIO_ITEM (usuario_id, criado_em DESC)`
     ];
     for (const sql of comandos) {
         try {

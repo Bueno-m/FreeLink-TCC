@@ -11,6 +11,29 @@
   animation: fadeIn 0.4s ease-out;
 }
 
+.btn-remove-portfolio {
+  margin-top: 12px;
+  padding: 7px 10px;
+  border: 1px solid #ef4444;
+  border-radius: 8px;
+  background: transparent;
+  color: #dc2626;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.portfolio-card-body > a {
+  display: inline-flex;
+  gap: 6px;
+  margin-top: 8px;
+  color: var(--primary-color);
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
 /* =========================================
    1. HERO CARD DO PERFIL (CABEÇALHO UNIFICADO)
    ========================================= */

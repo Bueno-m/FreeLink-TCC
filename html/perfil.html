@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>FreeLink | Perfil Profissional</title>
-  <link rel="stylesheet" href="../css/Style.css?v=14">
-  <link rel="stylesheet" href="../css/perfil.css?v=5">
+  <link rel="stylesheet" href="../css/Style.css?v=15">
+  <link rel="stylesheet" href="../css/perfil.css?v=6">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 </head>
 <body>
@@ -487,6 +487,13 @@
 
         <section class="clean-card">
           <div class="clean-card-header">
+            <h3 class="clean-card-title"><i class="fa-solid fa-folder-open"></i> Portfólio</h3>
+          </div>
+          <div id="companyPortfolioSection"></div>
+        </section>
+
+        <section class="clean-card">
+          <div class="clean-card-header">
             <h3 class="clean-card-title"><i class="fa-solid fa-briefcase"></i> Histórico de Projetos Publicados</h3>
           </div>
           <div id="companyProjectsHistorySection"></div>
@@ -960,7 +967,7 @@
 
   <!-- SCRIPT PRINCIPAL & CONTROLADOR DO PERFIL -->
   <script src="../js/chat-moderacao.js?v=2"></script>
-  <script src="../js/main.js?v=26"></script>
+  <script src="../js/main.js?v=27"></script>
   <script src="../js/carteira-suporte.js?v=1"></script>
   <script>
     // ====================================================================
@@ -1369,7 +1376,12 @@
       renderizarExperiencias(usuario.experienciaTexto || '');
 
       // 14. Portfólio
-      renderizarPortfolio(usuario.portfolioTexto || usuario.portfolio || '');
+      renderizarPortfolio(
+        usuario.portfolioTexto || usuario.portfolio || '',
+        usuario.portfolioItens || [],
+        Boolean(isMeuProprioPerfil && localStorage.getItem('freelink_token')),
+        perfilEmpresa
+      );
 
       // 15. Avaliações
       renderizarAvaliacoes(usuario.avaliacoes || []);
@@ -1521,19 +1533,18 @@
       `;
     }
 
-    function renderizarPortfolio(portfolioTexto) {
-      const container = document.getElementById('portfolioSection');
+    function renderizarPortfolio(portfolioTexto, portfolioItens = [], podeRemover = false, perfilEmpresa = false) {
+      const container = document.getElementById(perfilEmpresa ? 'companyPortfolioSection' : 'portfolioSection');
       if (!container) return;
 
       const blocos = (portfolioTexto || '').split('\n\n').filter(p => p.trim());
-      if (blocos.length === 0) {
+      const itens = Array.isArray(portfolioItens) ? portfolioItens : [];
+      if (blocos.length === 0 && itens.length === 0) {
         container.innerHTML = `
           <div class="empty-state-clean">
             <i class="fa-solid fa-folder-open empty-state-icon"></i>
             <p class="empty-state-text">Nenhum projeto adicionado ao portfólio ainda.</p>
-            <button type="button" class="btn-add-section edit-only" onclick="openEditModal('editPortfolio', 'pane-experiencia')">
-              <i class="fa-solid fa-plus"></i> Adicionar ao Portfólio
-            </button>
+            ${perfilEmpresa ? '' : `<button type="button" class="btn-add-section edit-only" onclick="openEditModal('editPortfolio', 'pane-experiencia')"><i class="fa-solid fa-plus"></i> Adicionar ao Portfólio</button>`}
           </div>
         `;
         return;
@@ -1564,8 +1575,47 @@
               </div>
             `;
           }).join('')}
+          ${itens.map(item => {
+            const link = /^https?:\/\//i.test(String(item.link || '')) ? String(item.link) : '';
+            return `
+              <article class="portfolio-card-clean">
+                <div class="portfolio-img-thumb"><i class="fa-solid fa-laptop-code"></i></div>
+                <div class="portfolio-card-body">
+                  <h4 class="portfolio-card-title">${escapeHtml(item.titulo || 'Trabalho concluído')}</h4>
+                  <p class="portfolio-card-desc">${escapeHtml(item.descricao || '')}</p>
+                  <div class="portfolio-card-tags"><span class="skill-pill" style="font-size:11px;padding:3px 8px;">${escapeHtml(item.modalidade || 'digital')}</span></div>
+                  ${item.observacao ? `<p class="portfolio-card-desc">${escapeHtml(item.observacao)}</p>` : ''}
+                  ${link ? `<a href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer">Ver trabalho <i class="fa-solid fa-arrow-up-right-from-square"></i></a>` : ''}
+                  ${podeRemover ? `<button type="button" class="btn-remove-portfolio edit-only" data-remove-portfolio="${Number(item.id_portfolio)}">Remover do Portfólio</button>` : ''}
+                </div>
+              </article>
+            `;
+          }).join('')}
         </div>
       `;
+      container.querySelectorAll('[data-remove-portfolio]').forEach(button => {
+        button.addEventListener('click', async () => {
+          if (!confirm('Remover este trabalho do seu portfólio?')) return;
+          const token = localStorage.getItem('freelink_token');
+          if (!token) {
+            if (typeof showToast === 'function') showToast('Entre novamente para remover este item.', 'error');
+            return;
+          }
+          try {
+            const response = await fetch(`/api/portfolio/${encodeURIComponent(button.dataset.removePortfolio)}`, {
+              method: 'DELETE',
+              headers: { Authorization: 'Bearer ' + token }
+            });
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.erro || 'Não foi possível remover este item.');
+            const restantes = itens.filter(item => String(item.id_portfolio) !== button.dataset.removePortfolio);
+            renderizarPortfolio(portfolioTexto, restantes, podeRemover, perfilEmpresa);
+            if (typeof showToast === 'function') showToast('Trabalho removido do portfólio.', 'success');
+          } catch (error) {
+            if (typeof showToast === 'function') showToast(error.message || 'Falha ao remover item.', 'error');
+          }
+        });
+      });
     }
 
     function renderizarAvaliacoesEmContainer(container, avaliacoes, mensagemVazia) {

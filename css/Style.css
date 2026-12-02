@@ -5736,6 +5736,181 @@ body.dark-mode .escrow-countdown-pill {
   }
 }
 
+.project-management-list {
+  display: grid;
+  gap: 14px;
+  margin-top: 20px;
+}
+
+.project-management-list[hidden],
+.project-modal-overlay[hidden] {
+  display: none;
+}
+
+.project-management-card {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 18px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  box-shadow: var(--shadow-card);
+}
+
+.project-management-copy {
+  min-width: 0;
+}
+
+.project-management-copy h3 {
+  margin: 0 0 8px;
+  color: var(--text-heading);
+}
+
+.project-management-copy p {
+  margin: 6px 0;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.project-management-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.project-management-actions button,
+.project-management-actions a {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 9px;
+  background: var(--bg-input);
+  color: var(--text-color);
+  font: inherit;
+  font-weight: 650;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.project-management-actions .project-management-primary {
+  background: var(--primary-color);
+  border-color: var(--primary-color);
+  color: #fff;
+}
+
+.project-management-status {
+  display: inline-flex;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--primary-light);
+  color: var(--primary-dark);
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: capitalize;
+}
+
+.project-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100010;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  overflow: auto;
+  background: rgba(15, 23, 42, .65);
+}
+
+.project-modal-card {
+  position: relative;
+  width: min(100%, 540px);
+  max-height: 92vh;
+  overflow-y: auto;
+  display: grid;
+  gap: 14px;
+  padding: 26px;
+  border: 1px solid var(--border-color);
+  border-radius: 18px;
+  background: var(--bg-card);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, .28);
+}
+
+.project-modal-card h2,
+.project-modal-card p {
+  margin: 0;
+}
+
+.project-modal-card > label {
+  display: grid;
+  gap: 6px;
+  color: var(--text-heading);
+  font-weight: 650;
+}
+
+.project-modal-card input,
+.project-modal-card textarea,
+.project-modal-card select {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 9px;
+  background: var(--bg-input);
+  color: var(--text-color);
+  font: inherit;
+}
+
+.project-modal-close {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 26px;
+  cursor: pointer;
+}
+
+.project-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.project-modal-actions button {
+  padding: 10px 14px;
+  border: 1px solid var(--border-color);
+  border-radius: 9px;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.project-modal-actions .btn-save-portfolio {
+  background: var(--primary-color);
+  border-color: var(--primary-color);
+  color: #fff;
+}
+
+.project-modal-error {
+  color: #dc2626;
+}
+
+@media (max-width: 640px) {
+  .project-management-card {
+    display: grid;
+  }
+
+  .project-management-actions {
+    width: 100%;
+  }
+}
+
 @media (max-width: 540px) {
   .payment-methods-grid {
     grid-template-columns: 1fr;

@@ -114,6 +114,33 @@ CREATE TABLE IF NOT EXISTS PLATAFORMA_PROJETO (
     atualizado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS PROJETO_LISTA_OCULTA (
+    usuario_id INT NOT NULL REFERENCES USUARIO(id_usuario) ON DELETE CASCADE,
+    projeto_id VARCHAR(80) NOT NULL REFERENCES PLATAFORMA_PROJETO(id) ON DELETE CASCADE,
+    papel VARCHAR(16) NOT NULL CHECK (papel IN ('publicado', 'candidatura')),
+    oculto_em TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (usuario_id, projeto_id, papel)
+);
+
+CREATE INDEX IF NOT EXISTS idx_projeto_lista_oculta_usuario
+    ON PROJETO_LISTA_OCULTA (usuario_id, oculto_em DESC);
+
+CREATE TABLE IF NOT EXISTS PORTFOLIO_ITEM (
+    id_portfolio BIGSERIAL PRIMARY KEY,
+    usuario_id INT NOT NULL REFERENCES USUARIO(id_usuario) ON DELETE CASCADE,
+    projeto_id VARCHAR(80) REFERENCES PLATAFORMA_PROJETO(id) ON DELETE SET NULL,
+    titulo VARCHAR(200) NOT NULL,
+    descricao TEXT NOT NULL,
+    modalidade VARCHAR(12) NOT NULL CHECK (modalidade IN ('digital', 'presencial')),
+    link VARCHAR(500),
+    observacao TEXT,
+    criado_em TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (usuario_id, projeto_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_portfolio_item_usuario
+    ON PORTFOLIO_ITEM (usuario_id, criado_em DESC);
+
 ALTER TABLE PLATAFORMA_PROJETO ADD COLUMN IF NOT EXISTS criador_id VARCHAR(80);
 
 DROP TRIGGER IF EXISTS trg_plataforma_projeto_atualizado_em ON PLATAFORMA_PROJETO;
